@@ -428,21 +428,31 @@ function enablePush() {
       const reg = await navigator.serviceWorker.ready;
       const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(PUSH.vapidKey) });
       await saveSub(sub);
-      pushOn = true; render(); toast('Notifications on 🔔'); notify('test');
+      pushOn = true; render(); testPush();
     } catch (e) { console.error(e); alert("Couldn't turn on notifications: " + (e.message || e)); }
   });
 }
 // Tell the worker something happened; it works out who to notify. Never blocks the app.
 function notify(kind, path) {
-  if (!pushReady()) return;
-  store.idToken().then(t => t && fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, path }), keepalive: true }))
-    .catch(e => console.warn('notify failed', e));
+  if (!pushReady()) return Promise.resolve({ error: 'notifications are not set up' });
+  return store.idToken().then(t => t ? fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, path }), keepalive: true }).then(r => r.json()) : { error: 'not signed in' })
+    .catch(e => { console.warn('notify failed', e); return { error: e.message || 'network error' }; });
 }
+async function testPush() {
+  toast('Sending a test…');
+  const r = await notify('test');
+  if (r?.error) alert('Test failed: ' + r.error);
+  else if (!r?.sent) { pushOn = false; render(); alert("This phone isn't connected for notifications any more. Tap Turn on notifications again."); }
+  else toast(`Test sent 🔔 It should pop up in a few seconds.`);
+}
+// Clear the number on the Home Screen icon when the app is opened.
+const clearBadge = () => { try { navigator.clearAppBadge?.(); } catch {} };
+clearBadge(); document.addEventListener('visibilitychange', () => { if (!document.hidden) clearBadge(); });
 const pushWhat = () => isWatcher() ? 'when your sitter adds hours or gets paid' : isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters add hours or reply to a payment';
 function pushCard() {
   if (!pushReady()) return '';
   if (!pushCapable() || !standalone()) return `<div class="card"><div class="name">🔔 Notifications</div><p class="sub" style="margin:4px 0 0">To get notifications, add Little Hours to your Home Screen (Safari: Share → Add to Home Screen) and open it from the icon.</p></div>`;
-  if (pushOn) return `<div class="card flex"><div class="grow"><div class="name">🔔 Notifications are on</div><div class="sub">You'll be notified ${pushWhat()}.</div></div><button class="btn soft small" data-act="testPush">Test</button></div>`;
+  if (pushOn) return `<div class="card flex"><div class="grow"><div class="name">🔔 Notifications are on</div><div class="sub">You'll be notified ${pushWhat()}.</div></div><div class="btnrow" style="margin:0;flex-direction:column"><button class="btn soft small" data-act="testPush" style="margin:0">Test</button><button class="btn small" data-act="enablePush" style="margin:4px 0 0">Reconnect</button></div></div>`;
   if (Notification.permission === 'denied') return `<div class="card"><div class="name">🔕 Notifications are off</div><p class="sub" style="margin:4px 0 0">Turn them on in iPhone Settings → Notifications → Little Hours.</p></div>`;
   return `<div class="card"><div class="name">🔔 Get notified</div><p class="sub" style="margin:4px 0 8px">Find out ${pushWhat()}.</p><button class="btn primary block" data-act="enablePush" style="margin:0">Turn on notifications</button></div>`;
 }
@@ -1076,7 +1086,7 @@ const ACT = {
   dispute(_, el) { disputeSheet(el.dataset.fid); },
   enablePush() { enablePush(); },
   pushLater() { LS.setItem('lh.pushAsked', '1'); render(); },
-  testPush() { notify('test'); toast('Test sent. It should arrive in a few seconds.'); },
+  testPush() { testPush(); },
   recheck() { st.emailInv = undefined; render(); },
   async joinEmail() { const inv = st.emailInv; if (!inv) return; try { await joinWith(inv.code, inv); } catch (e) { alert(friendly(e)); } },
   emailInvite(id) { emailInvite(id); },

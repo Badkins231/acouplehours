@@ -1,5 +1,5 @@
 // Offline support: try the network first (so updates show up), fall back to the cached copy.
-const CACHE = 'littlehours-v11';
+const CACHE = 'littlehours-v12';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './config.js'];
 
 self.addEventListener('install', e => {
@@ -29,9 +29,11 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let m = {};
   try { m = e.data ? e.data.json() : {}; } catch { m = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(m.title || 'Little Hours', {
-    body: m.body || '', icon: './icon-192.png', badge: './icon-192.png', data: { url: m.url || './' }
-  }));
+  e.waitUntil(self.registration.showNotification(m.title || "Little Hours", {
+    body: m.body || "", icon: "./icon-192.png", badge: "./icon-192.png", data: { url: m.url || "./" }
+  }).then(() => self.registration.getNotifications())
+    .then(list => self.navigator.setAppBadge && self.navigator.setAppBadge(list.length || 1))   // number on the Home Screen icon
+    .catch(() => {}));
 });
 
 self.addEventListener('notificationclick', e => {
