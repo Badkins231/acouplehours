@@ -456,6 +456,13 @@ function notify(kind, path, paths) {
   return store.idToken().then(t => t ? fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, path, paths }), keepalive: true }).then(r => r.json()) : { error: 'not signed in' })
     .catch(e => { console.warn('notify failed', e); return { error: e.message || 'network error' }; });
 }
+// Ask the worker to do something only it can (like changing someone's sign-in email).
+function workerCall(kind, extra) {
+  if (!PUSH.url || store.demo) return Promise.resolve({ error: "This needs the Little Hours worker, which isn't connected here." });
+  return store.idToken().then(t => fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, ...extra }) })
+    .then(r => r.json().catch(() => ({ error: 'Worker error ' + r.status }))))
+    .catch(e => ({ error: (e.message || 'network error') + '. Check your internet connection.' }));
+}
 async function testPush() {
   toast('Sending a test…');
   const r = await notify('test');
@@ -655,6 +662,7 @@ function viewOverview() {   // admin + parent
   if (st.detail) return viewDetail();
   const key = dIn(curWk);
   let h = isAdmin() ? gettingStarted() : '';
+  if (isAdmin() && st.biz && !st.biz.live) h += `<p class="hint center" style="margin:0 0 10px">🧪 Practice mode · clear test data and go live in Settings</p>`;
   h += weekNav();
   const fams = [...st.families].sort(byName);
   if (isParent() && !fams.length) return h + empty('🏡', 'Almost there', 'Your admin still needs to finish setting up your family.');
@@ -837,6 +845,33 @@ function viewAccount() {   // parent + sitter + sitter's parent
   return h + pushCard() + themeCard() + recordsCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
+/* ---------- practice mode ----------
+   A new group starts in practice mode: admins can try everything, then clear the test data.
+   "Go live" is permanent; after that the database refuses to erase anything. */
+function practiceCard() {
+  const b = st.biz;
+  if (b?.live) return `<div class="card"><div class="name">✅ Live</div><p class="sub" style="margin:4px 0 0">Since ${new Date(b.liveAt || Date.now()).toLocaleDateString()}. Hours, payments and Activity are permanent records.</p></div>`;
+  const n = st.entries.length + (st.deletedEntries || []).length, w = (st.allWeeks || []).length;
+  return `<div class="card" style="border:2px dashed var(--sun)"><div class="name">🧪 Practice mode</div>
+    <p class="sub" style="margin:4px 0 10px">Try everything with test hours and payments. Before inviting everyone, clear the test data, then go live. People, families, pay rates and payment details are kept. Once you're live, nothing can be cleared.</p>
+    <button class="btn soft block" data-act="clearTest" ${n + w ? '' : 'disabled'}>🧹 Clear test data (${n} hour entr${n === 1 ? 'y' : 'ies'}, ${w} payment record${w === 1 ? '' : 's'})</button>
+    <button class="btn primary block" data-act="goLive">🚀 Go live</button></div>`;
+}
+async function clearTest() {
+  if (st.biz?.live || !isAdmin()) return;
+  if (!confirm("Clear all test data?\n\nThis erases every hour entry, payment, confirmation and the Activity list for the whole group.\n\nPeople, families, pay rates and payment details stay.\n\nThis can't be undone.")) return;
+  const ops = [...st.entries, ...(st.deletedEntries || [])].map(e => ({ op:'delete', path:`${B()}/entries/${e.id}` }))
+    .concat((st.allWeeks || []).map(w => ({ op:'delete', path:`${B()}/weeks/${w.id}` })))
+    .concat(Object.values(st.payouts || {}).filter(p => p.history?.length).map(p => ({ op:'update', path:`${B()}/payouts/${p.id}`, data: { history: [] } })));
+  try { for (let i = 0; i < ops.length; i += 400) await store.commit(ops.slice(i, i + 400)); toast('Test data cleared 🧹'); }
+  catch (e) { alert("Couldn't clear everything: " + friendly(e) + '\n\n(If this says permission, the new database rules may not be published yet.)'); }
+}
+async function goLive() {
+  if (st.biz?.live || !isAdmin()) return;
+  if (!confirm("Go live?\n\nFrom now on hours, payments and Activity are permanent records. Nobody, not even admins, can clear them.\n\nYou can't switch back to practice mode.")) return;
+  try { await store.commit([{ op:'update', path: B(), data: { live: true, liveAt: Date.now() } }]); toast("You're live 🚀"); } catch (e) { alert(friendly(e)); }
+}
+
 function viewSettings() {   // admin
   const b = st.biz;
   return demoNote() + `<div class="card flex">${avatar(myName(), 52)}<div class="grow"><div class="name">${esc(myName())}</div><div class="sub">${esc(st.user.email)} · Admin</div></div></div>
@@ -846,6 +881,7 @@ function viewSettings() {   // admin
     <p class="hint">Pay weeks run ${DAYS[b.weekStart]} – ${DAYS[(b.weekStart + 6) % 7]}.</p>
     <p class="formmsg" role="alert"></p>
     <button class="btn primary block">Save</button></form>
+  ${practiceCard()}
   ${pushCard()}
   ${themeCard()}
   ${recordsCard()}
@@ -1128,7 +1164,7 @@ function memberSheet(id, role, presetFid) {
   const allSitters = st.members.filter(x => x.role === 'sitter' && x.active).sort(byName);
   openSheet(`<h2>${title}</h2>
     <label>Name<input name="name" required maxlength="60" autocomplete="off" value="${esc(m?.name)}"></label>
-    ${owner ? '' : `<label>Email <span style="font-weight:500">${m?.uid ? '(signed in with)' : '(they sign up with this, and get connected automatically)'}</span><input type="email" name="email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com" value="${esc(m?.joinedEmail || m?.email)}" ${m?.uid ? 'readonly' : ''}></label>`}
+    ${owner ? '' : `<label>Email <span style="font-weight:500">${m?.uid ? '(they sign in with this; changing it changes their login)' : '(they sign up with this, and get connected automatically)'}</span><input type="email" name="email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com" value="${esc(m?.joinedEmail || m?.email)}"></label>`}
     ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'watcher', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
     <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}>
       <label>Type<select name="kind">${KINDS.map(k => `<option ${k === (m?.kind || 'Babysitter') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
@@ -1162,13 +1198,15 @@ function memberSheet(id, role, presetFid) {
     <p class="hint" data-for="payer" ${role === "payer" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
     <p class="hint" data-for="watcher" ${role === "watcher" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
     ${m && !owner ? `<p class="hint">${m.uid ? (m.active ? 'Joined ✓' : 'Removed') : `Not joined yet. Invite code: <b>${esc(m.invite)}</b>`}</p>
-      <div class="btnrow">${!m.uid ? `<button type="button" class="btn soft small" data-act="shareInvite" data-id="${m.id}">Send invite</button>` : ''}${!m.uid && m.email ? `<button type="button" class="btn soft small" data-act="emailInvite" data-id="${m.id}">Email invite</button>` : ''}
+      <div class="btnrow">${m.uid && m.active ? `<button type="button" class="btn soft small" data-act="resetFor" data-id="${m.id}">Send password reset</button>` : ''}${!m.uid ? `<button type="button" class="btn soft small" data-act="shareInvite" data-id="${m.id}">Send invite</button>` : ''}${!m.uid && m.email ? `<button type="button" class="btn soft small" data-act="emailInvite" data-id="${m.id}">Email invite</button>` : ''}
       <button class="btn small" value="reinvite" formnovalidate>New invite code</button></div>` : ''}
     ${sheetActions({ del: m && !owner && m.active ? 'Remove' : '', save: m ? 'Save' : 'Save & get code' })}`, {
     async save(fd) {
       const name = fd.name.trim(); if (!name) { alert('Type a name.'); return false; }
       const r = fd.role || role, mid = m?.id ?? store.newId(), ops = [];
-      const email = m?.uid ? (m.email ?? null) : (normEmail(fd.email) || null);
+      const loginNow = m?.uid ? normEmail(m.joinedEmail || m.email) : '';
+      const newLogin = m?.uid && normEmail(fd.email) && normEmail(fd.email) !== loginNow ? normEmail(fd.email) : null;
+      const email = m?.uid ? (newLogin || (m.email ?? null)) : (normEmail(fd.email) || null);
       if (email && !EMAIL_RE.test(email)) { alert("That email address doesn't look right."); return false; }
       if (email && email !== m?.email && st.members.some(x => x.id !== mid && x.active && (x.email === email || x.joinedEmail === email))) { alert('Someone else already has that email.'); return false; }
       let fid = null;
@@ -1193,6 +1231,11 @@ function memberSheet(id, role, presetFid) {
         else if (has && (map[mid].name !== name || map[mid].kind !== kind)) map[mid] = { ...map[mid], name, kind };
         else continue;
         ops.push({ op:'update', path:`${B()}/families/${f.id}`, data: { sitters: map, sitterIds: Object.keys(map) } });
+      }
+      if (newLogin) {   // the sign-in email itself can only be changed by the worker (Firebase admin key)
+        if (!confirm(`Change ${name}'s sign-in email to ${newLogin}?\n\nThey'll sign in with the new email from now on. Their password stays the same.`)) return false;
+        const res = await workerCall('setEmail', { memberId: mid, email: newLogin });
+        if (res?.error) { alert(res.error); return false; }
       }
       if (m) {
         ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds, follow, notifyOff } });
@@ -1328,6 +1371,13 @@ const ACT = {
   },
   downloadRecords() { downloadRecords(); },
   setTheme(t) { setTheme(t); },
+  clearTest() { clearTest(); },
+  goLive() { goLive(); },
+  async resetFor(id) {
+    const m = member(id), e = m && (m.joinedEmail || m.email); if (!e) return;
+    if (!confirm(`Email ${m.name} a link to choose a new password?\n\nIt goes to ${e}.`)) return;
+    try { await store.resetPw(e); toast('Reset email sent ✉️'); } catch (err) { alert(friendly(err)); }
+  },
   copyText(_, el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied'), () => toast(el.dataset.text)); },
   groupAccept(id) { groupRespond(id, 'accepted'); },
   groupUnconfirm(id) { groupRespond(id, 'paid'); },

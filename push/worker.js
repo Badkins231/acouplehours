@@ -30,7 +30,7 @@ async function googleToken(env) {
   const sa = JSON.parse(env.FIREBASE_SA);
   const now = Math.floor(Date.now() / 1000);
   const head = b64u(te.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
-  const claims = b64u(te.encode(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })));
+  const claims = b64u(te.encode(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })));
   const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), c => c.charCodeAt(0));
   const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
   const sig = b64u(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, te.encode(head + '.' + claims)));
@@ -70,6 +70,12 @@ async function fsList(env, path) {
     const j = await r.json(); (j.documents || []).forEach(d => out.push(docOf(d))); page = j.nextPageToken || '';
   } while (page);
   return out;
+}
+async function fsPatch(env, path, data) {   // string fields only
+  const mask = Object.keys(data).map(k => 'updateMask.fieldPaths=' + k).join('&');
+  const r = await fetch(FS + path + '?' + mask, { method: 'PATCH', headers: { Authorization: 'Bearer ' + await googleToken(env), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, { stringValue: v }])) }) });
+  if (!r.ok) throw new Error('Firestore ' + r.status + ' ' + await r.text());
 }
 const fsDelete = async (env, path) => fetch(FS + path, { method: 'DELETE', headers: { Authorization: 'Bearer ' + await googleToken(env) } });
 
@@ -137,6 +143,7 @@ async function handleNotify(env, body) {
   const me = await fsGet(env, `users/${uid}`);
   if (body.kind === 'test') return [200, { sent: await pushToUid(env, uid, { title: 'Little Hours 🔔', body: "Notifications are on! You're all set.", url: APP_URL }) }];
   if (!me?.bizId) return [403, { error: 'no group' }];
+  if (body.kind === 'setEmail') return setEmail(env, uid, me, body);
   const B = `businesses/${me.bizId}`;
   const path = String(body.path || '');
   if (body.kind === 'payout') return payoutChanged(env, uid, me, B, path);
@@ -232,6 +239,32 @@ function group(docs, members) {
 
 // Someone's Venmo / Cash App / Zelle (or who their pay goes to) changed: tell admins and the parents who pay them,
 // so a swapped account can't go unnoticed.
+// An admin changes the email someone in their group signs in with (handy for kids' accounts).
+async function setEmail(env, uid, me, body) {
+  if (me.role !== 'admin') return [403, { error: "Only admins can change someone's email." }];
+  const B = `businesses/${me.bizId}`;
+  const mid = String(body.memberId || ''), email = String(body.email || '').trim().toLowerCase();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(mid)) return [400, { error: 'bad member' }];
+  if (email.length > 120 || !/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(email)) return [400, { error: "That email address doesn't look right." }];
+  const [m, biz] = await Promise.all([fsGet(env, `${B}/members/${mid}`), fsGet(env, B)]);
+  if (!m?.uid || m.active === false) return [400, { error: "They haven't joined yet, so just change the email on their invite." }];
+  if (m.uid === biz?.ownerUid && uid !== biz.ownerUid) return [403, { error: "Only the group's owner can change the owner's email." }];
+  const u = await fsGet(env, `users/${m.uid}`);
+  if (u?.bizId !== me.bizId || u?.memberId !== mid) return [403, { error: "They're not in your group." }];
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:update`, { method: 'POST',
+    headers: { Authorization: 'Bearer ' + await googleToken(env), 'Content-Type': 'application/json' }, body: JSON.stringify({ localId: m.uid, email }) });
+  if (!r.ok) {
+    const t = await r.text();
+    if (t.includes('EMAIL_EXISTS')) return [409, { error: 'That email already has a Little Hours account.' }];
+    if (t.includes('INVALID_EMAIL')) return [400, { error: "That email address doesn't look right." }];
+    console.log('accounts:update', r.status, t);
+    return [500, { error: "Couldn't change the email (" + r.status + "). The worker's Firebase key may not be allowed to manage sign-ins." }];
+  }
+  await fsPatch(env, `${B}/members/${mid}`, { email, joinedEmail: email });
+  await fsPatch(env, `users/${m.uid}`, { email });
+  return [200, { ok: true }];
+}
+
 async function payoutChanged(env, uid, me, B, path) {
   if (!path.startsWith(B + '/payouts/')) return [400, { error: 'bad path' }];
   const mid = path.split('/').pop(), p = await fsGet(env, path);

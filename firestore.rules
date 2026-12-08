@@ -20,6 +20,8 @@ service cloud.firestore {
     // A sitter's parent / guardian: read-only access to the sitters listed in watchIds.
     function isWatcherOf(b, mid) { return inBiz(b) && me().role == 'watcher' && mid in me().get('watchIds', []); }
     function bizPath(b) { return /databases/$(database)/documents/businesses/$(b); }
+    // Practice mode: until an admin taps "Go live", admins may clear test hours and payments. Going live can't be undone.
+    function practice(b) { return !get(bizPath(b)).data.get('live', false); }
     function newBizByMe(b) { return !exists(bizPath(b)) && getAfter(bizPath(b)).data.ownerUid == request.auth.uid; }
     function invite(code) { return get(/databases/$(database)/documents/invites/$(code)).data; }
     function memberAfter(b, m) { return getAfter(/databases/$(database)/documents/businesses/$(b)/members/$(m)).data; }
@@ -93,7 +95,9 @@ service cloud.firestore {
     match /businesses/{b} {
       allow read: if inBiz(b);
       allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isAdmin(b) && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow update: if isAdmin(b) && request.resource.data.ownerUid == resource.data.ownerUid
+        && (!resource.data.get('live', false)
+            || (request.resource.data.get('live', false) == true && request.resource.data.get('liveAt', null) == resource.data.get('liveAt', null)));
 
       match /members/{m} {
         allow read: if isAdmin(b) || (inBiz(b) && resource.data.uid == request.auth.uid) || isWatcherOf(b, m);
@@ -122,7 +126,7 @@ service cloud.firestore {
           && request.resource.data.familyId == resource.data.familyId
           && request.resource.data.rate == resource.data.rate
           && notLocked(b, resource.data) && notLocked(b, request.resource.data)));
-        allow delete: if false;   // "Delete" marks hours as deleted instead (see keepsEntryTrail)
+        allow delete: if isAdmin(b) && practice(b);   // otherwise "Delete" marks hours as deleted instead (see keepsEntryTrail)
       }
 
       // How each person gets paid. Everyone in the group can read it (parents need it to pay);
@@ -130,7 +134,7 @@ service cloud.firestore {
       // and every change is kept in history.
       match /payouts/{m} {
         allow read: if inBiz(b);
-        allow create, update: if (resource == null || keepsList('history')) && (isAdmin(b)
+        allow create, update: if (resource == null || keepsList('history') || (isAdmin(b) && practice(b))) && (isAdmin(b)
           || (inBiz(b) && me().memberId == m
               && request.resource.data.get('payTo', null) == (resource == null ? null : resource.data.get('payTo', null))));
         allow delete: if false;
@@ -148,7 +152,7 @@ service cloud.firestore {
               && ((resource.data.status == 'paid' && request.resource.data.status in ['accepted', 'disputed'])
                   || (resource.data.status == 'accepted' && request.resource.data.status in ['paid', 'disputed']))
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'comment', 'respondedAt', 'log'])));
-        allow delete: if false;   // "Undo paid" sets the week back to unpaid instead, keeping its log
+        allow delete: if isAdmin(b) && practice(b);   // otherwise "Undo paid" sets the week back to unpaid instead, keeping its log
       }
     }
   }
