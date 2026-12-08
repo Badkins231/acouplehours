@@ -12,16 +12,23 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
 <title>Little Hours</title>
+<script>try { const t = localStorage.getItem('lh.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
 :root{
   --bg:#fff7f2;--card:#fff;--text:#2b2340;--muted:#857d99;--line:#f1e9e5;
   --accent:#7a5cff;--accent-2:#efeaff;--pink:#ff6f91;--pink-2:#ffe7ee;
   --mint:#0f9d77;--mint-2:#dcf6ec;--sun:#b86e00;--sun-2:#fff0d4;--sky:#2c74d6;--sky-2:#e3efff;--danger:#e0444b;--danger-2:#ffe8e9;
   --shadow:0 2px 14px rgba(122,92,255,.08);color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root{
+/* Appearance: follows the phone unless someone picks Light or Dark (Account / Settings). */
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#15121d;--card:#221d2e;--text:#f5f1ff;--muted:#a69fba;--line:#2f2840;
   --accent:#a58cff;--accent-2:#2d2450;--pink:#ff86a5;--pink-2:#3d1f2b;
   --mint:#3fd3a5;--mint-2:#123329;--sun:#ffbe55;--sun-2:#3a2b10;--sky:#74aaff;--sky-2:#15253f;--danger:#ff7076;--danger-2:#3d1a1d;--shadow:none}}
+:root[data-theme=dark]{color-scheme:dark;
+  --bg:#15121d;--card:#221d2e;--text:#f5f1ff;--muted:#a69fba;--line:#2f2840;
+  --accent:#a58cff;--accent-2:#2d2450;--pink:#ff86a5;--pink-2:#3d1f2b;
+  --mint:#3fd3a5;--mint-2:#123329;--sun:#ffbe55;--sun-2:#3a2b10;--sky:#74aaff;--sky-2:#15253f;--danger:#ff7076;--danger-2:#3d1a1d;--shadow:none}
+:root[data-theme=light]{color-scheme:light}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 ui-rounded,"SF Pro Rounded","Nunito","Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%}
 button,input,select{font:inherit;color:inherit}
@@ -563,6 +570,15 @@ function viewAuth() {
 }
 // ---------- Disclaimer and records download ----------
 const DISCLAIMER = 'Little Hours is a free tool for tracking hours and payment records. It doesn\'t process payments, handle payroll, or provide tax or legal advice. Families and caregivers are responsible for their own tax obligations.';
+const themeNow = () => { try { return localStorage.getItem('lh.theme') || 'auto'; } catch { return 'auto'; } };
+const themeCard = () => `<div class="card"><div class="name">🌗 Appearance</div><div class="seg" style="margin-top:10px">${[['auto', 'Auto'], ['light', '☀️ Light'], ['dark', '🌙 Dark']]
+  .map(([k, l]) => `<button data-act="setTheme" data-id="${k}" ${themeNow() === k ? 'aria-current="true"' : ''}>${l}</button>`).join('')}</div>
+  <p class="sub" style="margin:8px 0 0">Auto matches your phone's Light/Dark setting. This only changes this phone.</p></div>`;
+function setTheme(t) {
+  LS.setItem('lh.theme', t);
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  render();
+}
 const recordsCard = () => `<div class="card"><div class="name">📄 Your records</div><p class="sub" style="margin:4px 0 8px">Download every hours entry and payment you can see (including edits, deletions and undone payments) as a spreadsheet file.</p>
   <button class="btn soft block" data-act="downloadRecords" style="margin:0">Download my records</button></div><p class="hint center" style="margin:14px 8px">${DISCLAIMER}</p>`;
 async function downloadRecords() {
@@ -818,7 +834,7 @@ function viewAccount() {   // parent + sitter + sitter's parent
   if (isSitter() || isWatcher()) { const p = payout(st.profile.memberId);
     h += `<form class="form card" data-form="payout"><h2>💳 How you get paid</h2><p class="muted" style="margin:0">Parents see a button that opens your payment app with the amount filled in. Fill in the ones you use.</p>
       ${payoutFields(p)}${p.payTo ? `<p class="hint">Your pay is sent to <b>${esc(personName(p.payTo))}</b>. Ask your admin to change that.</p>` : ''}<p class="formmsg" role="alert"></p><button class="btn primary block">Save</button></form>`; }
-  return h + pushCard() + recordsCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
+  return h + pushCard() + themeCard() + recordsCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
 function viewSettings() {   // admin
@@ -831,6 +847,7 @@ function viewSettings() {   // admin
     <p class="formmsg" role="alert"></p>
     <button class="btn primary block">Save</button></form>
   ${pushCard()}
+  ${themeCard()}
   ${recordsCard()}
   <button class="btn block" data-act="signOut">Sign out</button>
   ${store.demo ? '<button class="btn danger block" data-act="resetDemo">Erase demo data</button>' : ''}
@@ -1310,6 +1327,7 @@ const ACT = {
     if (pairs.length) paySheetGroup(pairs.map(s => ({ mid: s.mid, fid: s.fid, key: s.key })), rid);
   },
   downloadRecords() { downloadRecords(); },
+  setTheme(t) { setTheme(t); },
   copyText(_, el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied'), () => toast(el.dataset.text)); },
   groupAccept(id) { groupRespond(id, 'accepted'); },
   groupUnconfirm(id) { groupRespond(id, 'paid'); },
