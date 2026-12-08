@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Little Hours">
+<meta name="theme-color" content="#7a5cff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>Little Hours</title>
+<style>
+:root{
+  --bg:#fff7f2;--card:#fff;--text:#2b2340;--muted:#857d99;--line:#f1e9e5;
+  --accent:#7a5cff;--accent-2:#efeaff;--pink:#ff6f91;--pink-2:#ffe7ee;
+  --mint:#0f9d77;--mint-2:#dcf6ec;--sun:#b86e00;--sun-2:#fff0d4;--sky:#2c74d6;--sky-2:#e3efff;--danger:#e0444b;--danger-2:#ffe8e9;
+  --shadow:0 2px 14px rgba(122,92,255,.08);color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#15121d;--card:#221d2e;--text:#f5f1ff;--muted:#a69fba;--line:#2f2840;
+  --accent:#a58cff;--accent-2:#2d2450;--pink:#ff86a5;--pink-2:#3d1f2b;
+  --mint:#3fd3a5;--mint-2:#123329;--sun:#ffbe55;--sun-2:#3a2b10;--sky:#74aaff;--sky-2:#15253f;--danger:#ff7076;--danger-2:#3d1a1d;--shadow:none}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 ui-rounded,"SF Pro Rounded","Nunito","Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+button,input,select{font:inherit;color:inherit}
+.top{position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 12px) 20px 8px;background:var(--bg)}
+.top h1{margin:0;font-size:32px;font-weight:800;letter-spacing:-.02em}
+#biz{color:var(--muted);font-size:14px;font-weight:600;min-height:1em}
+main{padding:4px 16px calc(100px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto}
+.tabs{position:fixed;bottom:0;left:0;right:0;z-index:6;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+.tabs:empty{display:none}
+.tabs button{flex:1;background:none;border:0;color:var(--muted);font-size:11px;font-weight:700;display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 0;border-radius:14px;cursor:pointer}
+.tabs button[aria-current=page]{color:var(--accent);background:var(--accent-2)}
+svg.i{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.card{background:var(--card);border-radius:22px;padding:16px 18px;margin:12px 0;box-shadow:var(--shadow)}
+.hero{background:linear-gradient(135deg,#7a5cff 0%,#b46cff 55%,#ff6f91 100%);color:#fff;box-shadow:0 8px 24px rgba(122,92,255,.25)}
+.hero .sub{color:rgba(255,255,255,.88)}
+.flex{display:flex;align-items:center;gap:12px}
+.grow{flex:1;min-width:0}
+.name{font-weight:700;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub,.muted{color:var(--muted);font-size:14px}
+.center{text-align:center}
+.big{font-size:34px;font-weight:800;letter-spacing:-.02em}
+.av{flex:none;display:inline-grid;place-items:center;width:40px;height:40px;border-radius:50%;color:#fff;font-weight:800;font-size:15px}
+.btn{font-weight:700;border:0;border-radius:999px;padding:11px 18px;background:var(--line);color:var(--text);min-height:46px;cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);color:#fff;box-shadow:0 4px 14px rgba(122,92,255,.3)}
+.btn.soft{background:var(--accent-2);color:var(--accent)}
+.btn.pink{background:var(--pink-2);color:var(--pink)}
+.btn.danger{background:var(--danger-2);color:var(--danger)}
+.btn.white{background:#fff;color:var(--accent)}
+.btn.block{display:block;width:100%;margin:10px 0}
+.btn.small{min-height:36px;padding:6px 14px;font-size:14px}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.5}
+.link{background:none;border:0;color:var(--accent);font-weight:700;padding:8px 0;cursor:pointer}
+.back{background:none;border:0;color:var(--accent);font-size:17px;font-weight:700;padding:6px 0;cursor:pointer}
+.btnrow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.btnrow .btn{flex:1}
+.period{background:var(--card);border-radius:22px;padding:8px;margin:10px 0;box-shadow:var(--shadow)}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nav button{background:var(--accent-2);color:var(--accent);border:0;border-radius:16px;width:46px;height:42px;font-size:22px;font-weight:800;line-height:1;cursor:pointer}
+select,input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=time],input:not([type]){width:100%;min-height:46px;padding:8px 14px;border:2px solid var(--line);border-radius:14px;background:var(--card);font-size:16px;-webkit-appearance:none;appearance:none}
+input:focus,select:focus{outline:none;border-color:var(--accent)}
+select{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
+h3{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:800;margin:22px 6px 8px}
+.list{background:var(--card);border-radius:22px;overflow:hidden;box-shadow:var(--shadow)}
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;padding:12px 16px;border-top:1px solid var(--line);cursor:pointer;min-height:58px}
+div.row{cursor:default}
+.row:first-child{border-top:0}
+.row .right{text-align:right;white-space:nowrap;font-weight:700}
+.row .right .sub{font-weight:500}
+.row .chev{color:var(--muted);font-weight:800}
+.badge{display:inline-block;font-size:12px;font-weight:800;padding:3px 10px;border-radius:999px;background:var(--line);color:var(--muted);white-space:nowrap}
+.badge.ok{background:var(--mint-2);color:var(--mint)}
+.badge.info{background:var(--sky-2);color:var(--sky)}
+.badge.bad{background:var(--danger-2);color:var(--danger)}
+.badge.warn{background:var(--sun-2);color:var(--sun)}
+.note{font-size:14px;padding:10px 12px;border-radius:14px;margin-top:10px}
+.note.bad{background:var(--danger-2);color:var(--danger)}
+.note.warn{background:var(--sun-2);color:var(--sun)}
+.note.info{background:var(--sky-2);color:var(--sky)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.stats div{background:rgba(255,255,255,.18);border-radius:14px;padding:8px 12px}
+.stats b{display:block;font-size:18px}
+.stats small{font-size:12px;opacity:.9}
+.empty{text-align:center;padding:32px 20px}
+.empty .emoji{font-size:44px}
+.empty h2{margin:6px 0}
+.log{font-size:13px;color:var(--muted);margin:4px 2px}
+.demo{background:var(--sun-2);color:var(--sun);font-size:13px;padding:10px 14px;border-radius:14px;margin:10px 0}
+.code{font:800 32px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.18em;text-align:center;background:var(--accent-2);color:var(--accent);border-radius:18px;padding:16px;margin:12px 0;user-select:all;-webkit-user-select:all}
+.steps .step{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.steps .step:first-of-type{border-top:0}
+.steps .dot{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:800;background:var(--line);color:var(--muted)}
+.steps .done .dot{background:var(--mint);color:#fff}
+.steps .done span.t{color:var(--muted);text-decoration:line-through}
+.form label{display:block;font-size:13px;color:var(--muted);font-weight:700;margin:12px 0 0}
+.form label>*{margin-top:4px;color:var(--text);font-weight:500}
+.form h2{margin:0 0 4px;font-size:22px;font-weight:800}
+.check{display:flex!important;align-items:center;gap:10px;font-size:16px!important}
+.check input{width:24px;height:24px;margin:0!important;accent-color:var(--accent)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.assign{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.assign input[type=number]{width:96px;min-height:40px}
+.actions{display:flex;gap:10px;margin-top:20px}
+.actions .btn{flex:1}
+.hint{font-size:13px;color:var(--muted);margin:8px 2px 0}
+.preview{font-size:17px;font-weight:800;text-align:center;padding:14px;background:var(--accent-2);color:var(--accent);border-radius:18px;margin-top:14px}
+.auth{max-width:440px;margin:6px auto}
+.brand{text-align:center;padding:26px 16px;border-radius:28px;margin-bottom:6px}
+.brand h2{margin:8px 0 2px;font-size:30px;font-weight:800}
+.seg{display:flex;background:var(--line);border-radius:999px;padding:4px;margin:14px 0 0}
+.seg button{flex:1;border:0;background:none;border-radius:999px;padding:10px;font-weight:800;color:var(--muted);cursor:pointer}
+.seg button[aria-current]{background:var(--card);color:var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.1)}
+.formmsg{color:var(--danger);font-size:15px;font-weight:700;margin:12px 2px 0}
+.formmsg:empty{display:none}
+.formmsg.ok{color:var(--mint)}
+[hidden]{display:none!important}
+dialog{border:0;padding:0;width:100%;max-width:640px;margin:auto auto 0;border-radius:28px 28px 0 0;background:var(--bg);color:var(--text);max-height:92vh}
+dialog::backdrop{background:rgba(30,20,60,.45)}
+#sheetForm{padding:22px 20px calc(24px + env(safe-area-inset-bottom))}
+#toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);background:#2b2340;color:#fff;padding:12px 18px;border-radius:999px;font-size:15px;font-weight:600;opacity:0;pointer-events:none;transition:.25s;max-width:90vw;text-align:center;z-index:20}
+#toast.show{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+<header class="top"><h1 id="title">Little Hours</h1><div id="biz"></div></header>
+<main id="view"><p class="center muted" style="margin-top:40px">Loading…</p></main>
+<nav class="tabs" id="tabs"></nav>
+<dialog id="sheet"><form method="dialog" id="sheetForm" class="form"></form></dialog>
+<div id="toast"></div>
+<script>
+// Startup check: if the app hasn't started after a few seconds, explain why instead of "Loading..." forever.
+window.__htErr = [];
+addEventListener("error", function (e) { __htErr.push(e.message || "error"); });
+addEventListener("unhandledrejection", function (e) { __htErr.push(String(e.reason && e.reason.message || e.reason)); });
+setTimeout(function () {
+  if (window.__ht) return;
+  document.getElementById("view").innerHTML = "<div class=\"empty\"><h2>The app couldn't start</h2><p class=\"muted\">This browser may be too old or blocked. On iPhone: update iOS (Settings &rarr; General &rarr; Software Update) and open the link in <b>Safari</b>. On a computer: use Chrome, Edge or Safari.</p><p class=\"muted\" style=\"font-size:12px\">" + __htErr.join(" | ").replace(/</g, "&lt;") + "</p></div>";
+}, 12000);
+</script>
+<script src="config.js"></script>
+<script type="module">
+/* =====================================================================
+   Little Hours: babysitting / nanny hours & pay.
+   Roles: admin (sets up, assigns sitters to families), payer = parent
+   (sees & pays their family's hours), sitter (logs hours, confirms pay).
+   Data goes through `store`: Firebase when config.js has keys,
+   otherwise a demo store that keeps everything on this one device.
+   ===================================================================== */
+
+/* ---------- helpers ---------- */
+const LS = (() => {   // storage that never crashes the app (private mode / previews can block it)
+  const mem = {}; let ok = true;
+  try { localStorage.setItem('__lh_t', '1'); localStorage.removeItem('__lh_t'); } catch { ok = false; }
+  return {
+    ok,
+    getItem: k => { try { return ok ? localStorage.getItem(k) : (mem[k] ?? null); } catch { return mem[k] ?? null; } },
+    setItem: (k, v) => { mem[k] = String(v); try { if (ok) localStorage.setItem(k, v); } catch {} },
+    removeItem: k => { delete mem[k]; try { if (ok) localStorage.removeItem(k); } catch {} }
+  };
+})();
+const $ = (s, el = document) => el.querySelector(s);
+const p2 = n => String(n).padStart(2, '0');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (v, d = 0) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
+const round2 = n => Math.round(n * 100) / 100;
+const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+const byName = (a, b) => (a.name || '').localeCompare(b.name || '');
+const dayStart = ms => { const d = new Date(ms); d.setHours(0,0,0,0); return d.getTime(); };
+const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
+const weekStartOf = (ms, ws) => { const d = new Date(dayStart(ms)); d.setDate(d.getDate() - ((d.getDay() - ws + 7) % 7)); return d.getTime(); };
+const dIn = ms => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`; };
+const parseDT = (date, time = '00:00') => { const [y,m,d] = date.split('-').map(Number); const [h,mi] = time.split(':').map(Number); return new Date(y, m-1, d, h, mi).getTime(); };
+const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+const fmtDate = (ms, o = { weekday:'short', month:'short', day:'numeric' }) => new Date(ms).toLocaleDateString([], o);
+const fmtHM = s => { const [h, m] = s.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }); };
+const fmtH = h => `${round2(h)} hr${round2(h) === 1 ? '' : 's'}`;
+const fmtWhen = ms => new Date(ms).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
+const rid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-5);
+function inviteCode() { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return [...crypto.getRandomValues(new Uint32Array(6))].map(x => A[x % A.length]).join(''); }
+function money(n) {
+  try { return new Intl.NumberFormat(undefined, { style:'currency', currency: st.biz?.currency || 'USD' }).format(n); }
+  catch { return '$' + n.toFixed(2); }
+}
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
+const AV_COLORS = ['#7a5cff', '#ff6f91', '#0f9d77', '#f08c00', '#2c74d6', '#c2410c', '#9c36b5'];
+function avatar(name, size = 40) {
+  const n = String(name || '?').trim(), init = n.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  const c = AV_COLORS[[...n].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % AV_COLORS.length];
+  return `<span class="av" style="background:${c};width:${size}px;height:${size}px;font-size:${Math.round(size * .38)}px">${esc(init)}</span>`;
+}
+const AUTH_ERR = {
+  'auth/invalid-credential':'Wrong email or password.', 'auth/wrong-password':'Wrong email or password.', 'auth/user-not-found':'Wrong email or password.',
+  'auth/email-already-in-use':'That email already has an account. Tap Sign in instead.', 'auth/weak-password':'Password must be at least 6 characters.',
+  'auth/invalid-email':"That email address doesn't look right.", 'auth/network-request-failed':'No internet connection.',
+  'auth/too-many-requests':'Too many tries. Wait a minute and try again.', 'auth/operation-not-allowed':'Email sign-in is turned off in Firebase (Authentication → Sign-in method → Email/Password).',
+  'permission-denied':"You don't have permission to do that.", 'unavailable':'No internet connection. Try again.'
+};
+const friendly = e => AUTH_ERR[e?.code] || e?.message || String(e);
+const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const CURRENCIES = ['USD','CAD','EUR','GBP','AUD','NZD','MXN','INR','PHP','ZAR','JPY'];
+const ROLE = { admin:'Admin', payer:'Parent', sitter:'Sitter' };
+
+/* ---------- data stores ---------- */
+async function firebaseStore(cfg) {
+  const base = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  const [{ initializeApp }, A, F] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')]);
+  const app = initializeApp(cfg), auth = A.getAuth(app), db = F.getFirestore(app);
+  const snap = s => s.exists() ? { id: s.id, ...s.data() } : null;
+  return {
+    demo: false,
+    onAuth: cb => A.onAuthStateChanged(auth, u => cb(u && { uid: u.uid, email: u.email })),
+    signUp: (e, p) => A.createUserWithEmailAndPassword(auth, e.trim(), p),
+    signIn: (e, p) => A.signInWithEmailAndPassword(auth, e.trim(), p),
+    signOut: () => A.signOut(auth),
+    resetPw: e => A.sendPasswordResetEmail(auth, e.trim()),
+    get: async path => snap(await F.getDoc(F.doc(db, path))),
+    watchDoc: (path, cb, err) => F.onSnapshot(F.doc(db, path), s => cb(snap(s)), err),
+    watch: (col, w, cb, err) => F.onSnapshot(w ? F.query(F.collection(db, col), F.where(w[0], w[1], w[2])) : F.collection(db, col),
+      s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), err),
+    async commit(ops) {
+      const b = F.writeBatch(db);
+      for (const o of ops) { const r = F.doc(db, o.path); o.op === 'delete' ? b.delete(r) : o.op === 'update' ? b.update(r, o.data) : b.set(r, o.data); }
+      await b.commit();
+    },
+    newId: () => F.doc(F.collection(db, '_')).id
+  };
+}
+
+function localStore() {
+  const K = 'lh.demo', SK = 'lh.demo.session';
+  let D; const loadD = () => { try { D = JSON.parse(LS.getItem(K)) || {}; } catch { D = {}; } D.docs ||= {}; D.auth ||= {}; };
+  loadD();
+  let session = LS.getItem(SK);
+  const persist = () => LS.setItem(K, JSON.stringify(D));
+  const authCbs = new Set(), docW = new Set(), colW = new Set();
+  const userOf = uid => { const e = Object.keys(D.auth).find(k => D.auth[k].uid === uid); return e ? { uid, email: e } : null; };
+  const fireAuth = () => { const u = session && userOf(session); authCbs.forEach(cb => cb(u)); };
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const getDoc = p => D.docs[p] ? { id: p.split('/').pop(), ...clone(D.docs[p]) } : null;
+  const match = (d, w) => !w || (w[1] === 'array-contains' ? (d[w[0]] || []).includes(w[2]) : d[w[0]] === w[2]);
+  const colDocs = (c, w) => Object.keys(D.docs).filter(p => p.startsWith(c + '/') && !p.slice(c.length + 1).includes('/')).map(getDoc).filter(d => match(d, w));
+  const notify = () => { docW.forEach(x => x.cb(getDoc(x.path))); colW.forEach(x => x.cb(colDocs(x.col, x.w))); };
+  const err = code => Object.assign(new Error(code), { code });
+  const setSession = uid => { session = uid; uid ? LS.setItem(SK, uid) : LS.removeItem(SK); fireAuth(); };
+  addEventListener('storage', e => { if (e.key === K) { loadD(); notify(); } });
+  return {
+    demo: true,
+    onAuth(cb) { authCbs.add(cb); setTimeout(() => cb(session && userOf(session))); return () => authCbs.delete(cb); },
+    async signUp(e, p) { e = e.trim().toLowerCase(); if (D.auth[e]) throw err('auth/email-already-in-use'); if (p.length < 6) throw err('auth/weak-password'); D.auth[e] = { uid: rid(), pw: p }; persist(); setSession(D.auth[e].uid); },
+    async signIn(e, p) { const a = D.auth[e.trim().toLowerCase()]; if (!a || a.pw !== p) throw err('auth/invalid-credential'); setSession(a.uid); },
+    async signOut() { setSession(null); },
+    async resetPw() { throw new Error('Password reset email only works after Firebase is connected.'); },
+    async get(p) { return getDoc(p); },
+    watchDoc(path, cb) { const x = { path, cb }; docW.add(x); setTimeout(() => docW.has(x) && cb(getDoc(path))); return () => docW.delete(x); },
+    watch(col, w, cb) { const x = { col, w, cb }; colW.add(x); setTimeout(() => colW.has(x) && cb(colDocs(col, w))); return () => colW.delete(x); },
+    async commit(ops) {
+      for (const o of ops) {
+        if (o.op === 'delete') delete D.docs[o.path];
+        else if (o.op === 'update') { if (!D.docs[o.path]) throw err('not-found'); Object.assign(D.docs[o.path], clone(o.data)); }
+        else D.docs[o.path] = clone(o.data);
+      }
+      persist(); setTimeout(notify);
+    },
+    newId: rid,
+    reset() { LS.removeItem(K); LS.removeItem(SK); location.reload(); }
+  };
+}
+
+/* ---------- app state ---------- */
+const st = { user: null, profile: undefined, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: null, detail: null };
+let curWk = null;       // start (ms) of the week being viewed
+let store, bizUnsubs = [], userUnsub = null;
+const isAdmin = () => st.profile?.role === 'admin';
+const isParent = () => st.profile?.role === 'payer';
+const isSitter = () => st.profile?.role === 'sitter';
+const B = () => `businesses/${st.profile.bizId}`;
+const member = id => st.members.find(m => m.id === id);
+const family = id => st.families.find(f => f.id === id);
+const myMember = () => member(st.profile?.memberId);
+const myName = () => myMember()?.name || st.user?.email || 'Someone';
+const famName = id => family(id)?.name || 'Family';
+const sitterName = mid => member(mid)?.name || st.families.map(f => f.sitters?.[mid]?.name).find(Boolean) || 'Sitter';
+const KINDS = ['Babysitter', 'Nanny', 'Adult sitter'];
+const kindOf = mid => member(mid)?.kind || st.families.map(f => f.sitters?.[mid]?.kind).find(Boolean) || 'Babysitter';
+const rateFor = (mid, fid) => family(fid)?.sitters?.[mid]?.rate ?? member(mid)?.rate ?? 0;
+const WS = () => st.biz?.weekStart ?? 1;
+const wkOf = ms => weekStartOf(ms, WS());
+const wkKey = ms => dIn(wkOf(ms));
+const entryHours = e => { let s = toMin(e.start), en = toMin(e.end); if (en <= s) en += 1440; return (en - s) / 60; };
+const entryAmt = e => entryHours(e) * e.rate;
+const weekId = (mid, fid, key) => `${mid}_${fid}_${key}`;
+const weekPath = (mid, fid, key) => `${B()}/weeks/${weekId(mid, fid, key)}`;
+const weekLabel = ms => {
+  const o = { month:'short', day:'numeric', ...(new Date(ms).getFullYear() !== new Date().getFullYear() ? { year:'numeric' } : {}) };
+  return `${fmtDate(ms, o)} – ${fmtDate(addDays(ms, 6), o)}`;
+};
+function pairSummary(mid, fid, key) {
+  const es = st.entries.filter(e => e.memberId === mid && e.familyId === fid && e.weekKey === key)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+  return { mid, fid, key, es, hours: sum(es, entryHours), amount: round2(sum(es, entryAmt)), w: st.weeks.find(w => w.id === weekId(mid, fid, key)) };
+}
+function statusOf(s) {
+  if (!s.w) return s.es.length ? { k:'unpaid', t:'Not paid yet', c:'warn' } : { k:'none', t:'No hours', c:'' };
+  return { paid: { k:'paid', t: isSitter() ? 'Please confirm' : 'Paid · awaiting OK', c:'info' },
+           accepted: { k:'accepted', t:'Confirmed ✓', c:'ok' }, disputed: { k:'disputed', t:'Sent back', c:'bad' } }[s.w.status];
+}
+const owing = s => ['unpaid', 'disputed'].includes(statusOf(s).k);
+const isLocked = (mid, fid, key) => { const w = st.weeks.find(x => x.id === weekId(mid, fid, key)); return !!w && w.status !== 'disputed'; };
+const onErr = e => { console.error(e); toast(friendly(e)); };
+
+function startSession(u) {
+  userUnsub?.(); userUnsub = null; bizUnsubs.forEach(f => f()); bizUnsubs = [];
+  Object.assign(st, { user: u, profile: u ? undefined : null, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: null, detail: null });
+  if (u) userUnsub = store.watchDoc(`users/${u.uid}`, p => {
+    const changed = JSON.stringify(p) !== JSON.stringify(st.profile);
+    st.profile = p;
+    if (changed) subscribeBiz();
+    render();
+  }, onErr);
+  render();
+}
+function subscribeBiz() {
+  bizUnsubs.forEach(f => f()); bizUnsubs = [];
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], got: {}, detail: null });
+  const p = st.profile; if (!p) return;
+  const set = k => d => { st[k] = d; st.got[k] = true; render(); };
+  const C = c => `${B()}/${c}`;
+  bizUnsubs.push(store.watchDoc(B(), d => { st.biz = d; if (curWk == null && d) curWk = wkOf(Date.now()); render(); }, onErr));
+  if (p.role === 'admin') {
+    for (const c of ['members', 'families', 'entries', 'weeks']) bizUnsubs.push(store.watch(C(c), null, set(c), onErr));
+    return;
+  }
+  bizUnsubs.push(store.watch(C('members'), ['uid', '==', st.user.uid], set('members'), onErr));
+  if (p.role === 'payer') {
+    bizUnsubs.push(
+      store.watchDoc(`${C('families')}/${p.familyId}`, d => set('families')(d ? [d] : []), onErr),
+      store.watch(C('entries'), ['familyId', '==', p.familyId], set('entries'), onErr),
+      store.watch(C('weeks'), ['familyId', '==', p.familyId], set('weeks'), onErr));
+  } else {
+    bizUnsubs.push(
+      store.watch(C('families'), ['sitterIds', 'array-contains', p.memberId], set('families'), onErr),
+      store.watch(C('entries'), ['memberId', '==', p.memberId], set('entries'), onErr),
+      store.watch(C('weeks'), ['memberId', '==', p.memberId], set('weeks'), onErr));
+  }
+}
+
+/* ---------- shared view pieces ---------- */
+const ICON = {
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  pay: '<rect x="2.5" y="6" width="19" height="13" rx="3"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 9.5h.01M18 15.5h.01"/>',
+  home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5.5h4V20"/>',
+  team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5c2.6.2 4.4 2 5 5"/>',
+  gear: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'
+};
+const TABS = {
+  admin: [['overview','Overview','pay'], ['families','Families','home'], ['people','People','team'], ['settings','Settings','gear']],
+  payer: [['overview','Pay','pay'], ['account','Account','gear']],
+  sitter: [['hours','My Hours','clock'], ['history','History','cal'], ['account','Account','gear']]
+};
+const demoNote = () => (!LS.ok ? `<div class="demo" style="background:var(--danger-2);color:var(--danger)"><b>This browser is blocking saving</b> (private mode or an app preview). Open the link in Safari or Chrome instead.</div>` : '')
+  + (store.demo ? `<div class="demo"><b>Demo mode:</b> works on this one device only. To use it on several phones, connect Firebase (see SETUP.md).</div>` : '');
+const empty = (emoji, h, p, btn = '') => `<div class="empty"><div class="emoji">${emoji}</div><h2>${h}</h2><p class="muted">${p}</p>${btn}</div>`;
+
+function weekNav() {
+  const now = wkOf(Date.now());
+  return `<div class="period"><div class="nav"><button data-act="prevWk" aria-label="Previous week">‹</button>
+    <div class="center"><b>${weekLabel(curWk)}</b><div class="sub">${curWk === now ? 'This week' : '<button class="link" data-act="thisWk" style="padding:0">Back to this week</button>'}</div></div>
+    <button data-act="nextWk" aria-label="Next week">›</button></div></div>`;
+}
+
+function entriesList(s, canEdit) {
+  if (!s.es.length) return '';
+  return '<div class="list">' + s.es.map(e => {
+    const inner = `<div class="grow"><div class="name">${fmtDate(parseDT(e.date), { weekday:'long', month:'short', day:'numeric' })}</div>
+      <div class="sub">${fmtHM(e.start)} – ${fmtHM(e.end)}${e.note ? ` · ${esc(e.note)}` : ''}</div></div>
+      <div class="right"><div>${fmtH(entryHours(e))}</div><div class="sub">${money(entryAmt(e))}</div></div>`;
+    return canEdit ? `<button class="row" data-act="editEntry" data-id="${e.id}">${inner}<span class="chev">›</span></button>` : `<div class="row">${inner}</div>`;
+  }).join('') + '</div>';
+}
+
+function logList(w) {
+  if (!w?.log?.length) return '';
+  const txt = l => l.a === 'paid' ? `💸 Marked paid by ${esc(l.by)}${l.note ? ` (${esc(l.note)})` : ''}${l.amount != null ? ` · ${money(l.amount)}` : ''}`
+    : l.a === 'accepted' ? `✅ Confirmed by ${esc(l.by)}` : `↩️ Sent back by ${esc(l.by)}: “${esc(l.note)}”`;
+  return `<div style="margin-top:10px">` + [...w.log].reverse().map(l => `<div class="log">${fmtWhen(l.t)} · ${txt(l)}</div>`).join('') + '</div>';
+}
+
+/* One sitter × one family × the current week: status, pay buttons, hours. */
+function pairBlock(mid, fid) {
+  const key = dIn(curWk), s = pairSummary(mid, fid, key), stt = statusOf(s), canPay = isAdmin() || isParent();
+  const locked = isLocked(mid, fid, key);
+  if (isSitter() && !s.es.length && !s.w) return `<div class="card sub">No hours this week.</div>`;
+  let h = `<div class="card"><div class="flex"><div class="grow"><div class="big">${money(s.amount)}</div>
+    <div class="sub">${fmtH(s.hours)} · ${money(rateFor(mid, fid))}/hr</div></div><span class="badge ${stt.c}">${stt.t}</span></div>`;
+  if (s.w) {
+    h += `<div class="note info">Paid ${money(s.w.amount)} on ${fmtWhen(s.w.paidAt)} by ${esc(s.w.paidBy)}${s.w.paidNote ? ` · ${esc(s.w.paidNote)}` : ''}</div>`;
+    if (s.w.status === 'disputed') h += `<div class="note bad"><b>${isSitter() ? 'You sent this back:' : esc(sitterName(mid)) + ' sent this back:'}</b> “${esc(s.w.comment)}”<br>${isSitter() ? 'You can fix your hours now. Waiting for it to be paid again.' : 'Check the hours, then mark it paid again.'}</div>`;
+    if (Math.abs(s.w.amount - s.amount) > 0.005) h += `<div class="note warn">Hours changed since it was paid: now ${money(s.amount)} (difference ${money(s.amount - s.w.amount)}).</div>`;
+  }
+  const d = `data-mid="${mid}" data-fid="${fid}"`;
+  if (canPay) {
+    if (s.es.length && (!s.w || s.w.status === 'disputed')) h += `<div class="btnrow"><button class="btn primary" data-act="markPaid" ${d}>${s.w ? 'Mark paid again' : '💸 Mark week paid'}</button></div>`;
+    else if (s.w) h += `<div class="btnrow"><button class="btn small" data-act="undoPaid" ${d}>Undo paid</button></div>`;
+  } else if (isSitter() && s.w?.status === 'paid') {
+    h += `<p class="hint">Did you get the right amount?</p><div class="btnrow"><button class="btn primary" data-act="accept" ${d}>Yes, accept ✓</button><button class="btn pink" data-act="dispute" ${d}>Send back</button></div>`;
+  }
+  if (isSitter() && locked) h += `<p class="hint">This week is paid, so these hours are locked.</p>`;
+  h += logList(s.w) + '</div>';
+  h += entriesList(s, isAdmin() || (isSitter() && !locked));
+  if (!s.es.length && canPay) h += '<p class="muted center">No hours this week.</p>';
+  return h;
+}
+
+function historyRows(pairs) {
+  if (!pairs.length) return '<p class="muted center">No hours yet.</p>';
+  return '<div class="list">' + pairs.map(({ mid, fid, key }) => {
+    const s = pairSummary(mid, fid, key), stt = statusOf(s);
+    return `<button class="row" data-act="gotoWeek" data-key="${key}"><div class="grow"><div class="name">${isSitter() ? esc(famName(fid)) + ' · ' : ''}Week of ${fmtDate(parseDT(key), { month:'short', day:'numeric', year:'numeric' })}</div>
+      <div class="sub">${fmtH(s.hours)} · ${money(s.amount)}</div></div><span class="badge ${stt.c}">${stt.t}</span></button>`;
+  }).join('') + '</div>';
+}
+function pairsOf(filter) {
+  const seen = new Map();
+  for (const x of [...st.entries, ...st.weeks]) if (filter(x)) seen.set(`${x.memberId}|${x.familyId}|${x.weekKey}`, { mid: x.memberId, fid: x.familyId, key: x.weekKey });
+  return [...seen.values()].sort((a, b) => b.key.localeCompare(a.key) || famName(a.fid).localeCompare(famName(b.fid)));
+}
+
+/* ---------- screens ---------- */
+let authMode = 'signup';
+function viewAuth() {
+  const up = authMode === 'signup';
+  return `<div class="auth"><div class="brand hero"><img src="icon-192.png" width="76" height="76" alt="" style="border-radius:20px;box-shadow:0 6px 18px rgba(0,0,0,.18)">
+    <h2>Little Hours</h2><div class="sub">Sitter & nanny hours and pay, made easy 💜</div></div>${demoNote()}
+    <div class="seg"><button data-act="authMode" data-mode="signup" ${up ? 'aria-current="true"' : ''}>Create account</button><button data-act="authMode" data-mode="signin" ${up ? '' : 'aria-current="true"'}>Sign in</button></div>
+    <form class="form card" data-form="auth" novalidate>
+      <label>Email<input type="email" name="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="email"></label>
+      <label>Password${up ? ' <span style="font-weight:500">(at least 6 characters)</span>' : ''}<input type="password" name="pw" autocomplete="${up ? 'new-password' : 'current-password'}"></label>
+      <label class="check" style="margin-top:14px"><input type="checkbox" data-act="showPw"> Show password</label>
+      <p class="formmsg" role="alert"></p>
+      <button class="btn primary block">${up ? 'Create account' : 'Sign in'}</button>
+      ${up ? '' : '<button type="button" class="link" data-act="resetPw">Forgot password?</button>'}
+    </form></div>`;
+}
+
+function viewSetup() {
+  return `<p class="muted">Signed in as ${esc(st.user.email)} · <button class="link" data-act="signOut">Sign out</button></p>${demoNote()}
+  <form class="form card" data-form="join"><h2>🎟️ I have an invite code</h2><p class="muted" style="margin:0">Sitters, nannies and parents: enter the code your admin sent you.</p>
+    <label>Invite code<input name="code" autocapitalize="characters" autocomplete="off" maxlength="10" placeholder="e.g. K7P2QX" style="text-transform:uppercase;letter-spacing:.1em;font-weight:800"></label>
+    <p class="formmsg" role="alert"></p>
+    <button class="btn primary block">Join</button></form>
+  <form class="form card" data-form="create"><h2>✨ Set it up (admin)</h2><p class="muted" style="margin:0">Create the group, then add families and sitters and send them invite codes.</p>
+    <label>Group name<input name="biz" maxlength="60" placeholder="e.g. Rivera Family or Sunny Sitters"></label>
+    <label>Your name<input name="name" maxlength="60"></label>
+    <div class="two"><label>Week starts<select name="ws">${DAYS.map((d, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
+    <label>Currency<select name="cur">${CURRENCIES.map(c => `<option>${c}</option>`).join('')}</select></label></div>
+    <p class="formmsg" role="alert"></p>
+    <button class="btn soft block">Create group</button></form>`;
+}
+
+function gettingStarted() {
+  const sitters = st.members.filter(m => m.role === 'sitter' && m.active), parents = st.members.filter(m => m.role === 'payer' && m.active);
+  const steps = [
+    [st.families.length > 0, 'Add a family', `<button class="btn soft small" data-act="addFamily">Add</button>`],
+    [sitters.length > 0, 'Add a sitter or nanny', `<button class="btn soft small" data-act="addMember" data-role="sitter">Add</button>`],
+    [st.families.some(f => f.sitterIds?.length), 'Assign them to a family', `<button class="btn soft small" data-tab="families">Go</button>`],
+    [parents.length > 0, 'Add a parent (they pay the sitter)', `<button class="btn soft small" data-act="addMember" data-role="payer">Add</button>`],
+    [st.members.some(m => m.role !== 'admin' && m.uid), 'Someone joins with their invite code', '']];
+  if (steps.every(s => s[0])) return '';
+  return `<div class="card steps"><div class="name" style="margin-bottom:6px">👋 Getting started</div>` + steps.map(([done, t, btn], i) =>
+    `<div class="step ${done ? 'done' : ''}"><span class="dot">${done ? '✓' : i + 1}</span><span class="t grow">${t}</span>${done ? '' : btn}</div>`).join('') + '</div>';
+}
+
+function viewOverview() {   // admin + parent
+  if (st.detail) return viewDetail();
+  const key = dIn(curWk);
+  let h = isAdmin() ? gettingStarted() : '';
+  h += weekNav();
+  const fams = [...st.families].sort(byName);
+  if (isParent() && !fams.length) return h + empty('🏡', 'Almost there', 'Your admin still needs to finish setting up your family.');
+  const groups = fams.map(f => {
+    const ids = new Set(f.sitterIds || []);
+    st.entries.filter(e => e.familyId === f.id && e.weekKey === key).forEach(e => ids.add(e.memberId));
+    return { f, rows: [...ids].map(mid => pairSummary(mid, f.id, key)).sort((a, b) => sitterName(a.mid).localeCompare(sitterName(b.mid))) };
+  });
+  const all = groups.flatMap(g => g.rows);
+  h += `<div class="card hero"><div class="sub">Still owed this week</div><div class="big">${money(sum(all.filter(owing), s => s.amount))}</div>
+    <div class="stats"><div><b>${fmtH(sum(all, s => s.hours))}</b><small>Hours</small></div><div><b>${money(sum(all.filter(s => s.w), s => s.w.amount))}</b><small>Paid</small></div></div></div>`;
+  for (const g of groups) {
+    h += `<h3>${isAdmin() ? '🏡 ' + esc(g.f.name) : 'Your sitters'}</h3>`;
+    h += g.rows.length ? '<div class="list">' + g.rows.map(s => {
+      const stt = statusOf(s);
+      return `<button class="row" data-act="openPair" data-mid="${s.mid}" data-fid="${s.fid}">${avatar(sitterName(s.mid))}<div class="grow"><div class="name">${esc(sitterName(s.mid))}</div>
+        <div class="sub">${esc(kindOf(s.mid))} · ${fmtH(s.hours)} · ${money(s.amount)}</div></div><span class="badge ${stt.c}">${stt.t}</span><span class="chev">›</span></button>`;
+    }).join('') + '</div>' : `<p class="muted" style="margin:0 6px">No sitters assigned yet.${isAdmin() ? ' Tap the family in Families to assign one.' : ''}</p>`;
+  }
+  if (isAdmin() && !fams.length) h += empty('🏡', 'No families yet', 'Add a family, then assign sitters to it.', '<button class="btn primary" data-act="addFamily">Add a family</button>');
+  const older = pairsOf(x => x.weekKey < key).filter(p => owing(pairSummary(p.mid, p.fid, p.key)));
+  if (older.length) h += '<h3>⏰ Earlier weeks still owed</h3><div class="list">' + older.map(p => {
+    const s = pairSummary(p.mid, p.fid, p.key);
+    return `<button class="row" data-act="openPair" data-mid="${p.mid}" data-fid="${p.fid}" data-key="${p.key}">${avatar(sitterName(p.mid), 34)}
+      <div class="grow"><div class="name">${esc(sitterName(p.mid))}${isAdmin() ? ` · ${esc(famName(p.fid))}` : ''}</div><div class="sub">Week of ${fmtDate(parseDT(p.key), { month:'short', day:'numeric' })} · ${fmtH(s.hours)}</div></div>
+      <div class="right">${money(s.amount)}</div></button>`;
+  }).join('') + '</div>';
+  return h;
+}
+
+function viewDetail() {
+  const { mid, fid } = st.detail;
+  let h = `<button class="back" data-act="back">‹ Back</button>
+    <div class="flex" style="margin:6px 0 4px">${avatar(sitterName(mid), 52)}<div class="grow"><div class="name" style="font-size:22px">${esc(sitterName(mid))}</div>
+    <div class="sub">${esc(kindOf(mid))} for ${esc(famName(fid))} · ${money(rateFor(mid, fid))}/hr</div></div></div>` + weekNav() + pairBlock(mid, fid);
+  if (isAdmin()) h += `<button class="btn soft block" data-act="addEntry" data-mid="${mid}" data-fid="${fid}">+ Add hours</button>`;
+  return h + '<h3>Work history</h3>' + historyRows(pairsOf(x => x.memberId === mid && x.familyId === fid));
+}
+
+function viewFamilies() {
+  const fams = [...st.families].sort(byName);
+  let h = `<button class="btn primary block" data-act="addFamily">+ Add a family</button>`;
+  if (!fams.length) return h + empty('🏡', 'No families yet', 'A family is who the sitter works for. Parents in that family pay their sitters.');
+  return h + '<div class="list">' + fams.map(f => {
+    const parents = st.members.filter(m => m.role === 'payer' && m.active && m.familyId === f.id);
+    const sitters = Object.keys(f.sitters || {}).map(sitterName);
+    return `<button class="row" data-act="editFamily" data-id="${f.id}">${avatar(f.name)}<div class="grow"><div class="name">${esc(f.name)}</div>
+      <div class="sub">${sitters.length ? '💜 ' + esc(sitters.join(', ')) : 'No sitters assigned'}</div>
+      <div class="sub">${parents.length ? '👪 ' + esc(parents.map(p => p.name).join(', ')) : 'No parents yet'}</div></div><span class="chev">›</span></button>`;
+  }).join('') + '</div>';
+}
+
+function viewPeople() {
+  const ms = [...st.members].sort(byName);
+  const row = m => {
+    const extra = m.role === 'sitter' ? `${m.kind || 'Babysitter'} · ${money(m.rate)}/hr · ${st.families.filter(f => f.sitters?.[m.id]).map(f => f.name).join(', ') || 'no family yet'}`
+      : m.role === 'payer' ? famName(m.familyId) : 'Admin';
+    return `<button class="row" data-act="editMember" data-id="${m.id}">${avatar(m.name)}<div class="grow"><div class="name">${esc(m.name)}${m.uid === st.biz.ownerUid ? ' <span class="badge">Owner</span>' : ''}</div>
+      <div class="sub">${esc(extra)}</div></div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
+  };
+  const sect = (t, a) => a.length ? `<h3>${t}</h3><div class="list">${a.map(row).join('')}</div>` : '';
+  return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button><button class="btn soft" data-act="addMember" data-role="admin">+ Admin</button></div>`
+    + sect('💜 Sitters & nannies', ms.filter(m => m.role === 'sitter' && m.active)) + sect('👪 Parents', ms.filter(m => m.role === 'payer' && m.active))
+    + sect('⭐ Admins', ms.filter(m => m.role === 'admin' && m.active)) + sect('Removed', ms.filter(m => !m.active));
+}
+
+function viewHours() {   // sitter
+  const me = myMember();
+  if (!me) return empty('⏳', 'Loading…', '');
+  if (!me.active) return empty('⏸️', 'Access paused', 'Your admin has turned off your account.');
+  const key = dIn(curWk);
+  const fids = [...new Set([...st.families.map(f => f.id), ...st.entries.filter(e => e.weekKey === key).map(e => e.familyId), ...st.weeks.filter(w => w.weekKey === key).map(w => w.familyId)])];
+  if (!fids.length) return empty('💜', `Hi ${esc(me.name.split(' ')[0])}!`, "You're not assigned to a family yet. Your admin will set that up.");
+  const all = fids.map(fid => pairSummary(me.id, fid, key));
+  let h = weekNav() + `<div class="card hero"><div class="sub">Earned this week</div><div class="big">${money(sum(all, s => s.amount))}</div>
+    <div class="sub">${fmtH(sum(all, s => s.hours))}</div>
+    ${st.families.length ? `<button class="btn white block" data-act="addEntry" style="margin-bottom:0">+ Add hours</button>` : ''}</div>`;
+  for (const fid of fids.sort((a, b) => famName(a).localeCompare(famName(b)))) h += `<h3>🏡 ${esc(famName(fid))}</h3>` + pairBlock(me.id, fid);
+  return h;
+}
+
+function viewHistory() {   // sitter
+  const me = myMember(); if (!me) return '';
+  return `<div class="card hero"><div class="sub">Total earned</div><div class="big">${money(round2(sum(st.entries, entryAmt)))}</div>
+    <div class="stats"><div><b>${money(sum(st.weeks.filter(w => w.status === 'accepted'), w => w.amount))}</b><small>Paid & confirmed</small></div>
+    <div><b>${money(sum(st.weeks.filter(w => w.status === 'paid'), w => w.amount))}</b><small>Waiting for your OK</small></div></div></div>
+    <h3>Weeks · tap to open</h3>` + historyRows(pairsOf(() => true));
+}
+
+function viewAccount() {   // parent + sitter
+  const m = myMember();
+  let h = demoNote() + `<div class="card flex">${avatar(m?.name || '?', 52)}<div class="grow"><div class="name">${esc(m?.name || '')}</div><div class="sub">${esc(st.user.email)}</div>
+    <div class="sub">${isSitter() ? esc(m?.kind || 'Babysitter') : ROLE[st.profile.role]} · ${esc(st.biz.name)}</div></div></div>`;
+  if (isSitter()) h += '<h3>My families</h3>' + (st.families.length ? '<div class="list">' + st.families.map(f => `<div class="row">${avatar(f.name, 34)}<div class="grow name">${esc(f.name)}</div><div class="right">${money(rateFor(m.id, f.id))}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>');
+  if (isParent() && st.families[0]) { const f = st.families[0]; h += `<h3>${esc(f.name)} · sitters</h3>` + (Object.keys(f.sitters || {}).length ? '<div class="list">' + Object.entries(f.sitters).map(([, s]) => `<div class="row">${avatar(s.name, 34)}<div class="grow name">${esc(s.name)}</div><div class="right">${money(s.rate)}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>'); }
+  return h + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
+}
+
+function viewSettings() {   // admin
+  const b = st.biz;
+  return demoNote() + `<div class="card flex">${avatar(myName(), 52)}<div class="grow"><div class="name">${esc(myName())}</div><div class="sub">${esc(st.user.email)} · Admin</div></div></div>
+  <form class="form card" data-form="biz"><h2>Group</h2>
+    <label>Group name<input name="name" maxlength="60" value="${esc(b.name)}"></label>
+    <label>Currency<select name="cur">${[...new Set([b.currency, ...CURRENCIES])].map(c => `<option ${c === b.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    <p class="hint">Pay weeks run ${DAYS[b.weekStart]} – ${DAYS[(b.weekStart + 6) % 7]}.</p>
+    <p class="formmsg" role="alert"></p>
+    <button class="btn primary block">Save</button></form>
+  <button class="btn block" data-act="signOut">Sign out</button>
+  ${store.demo ? '<button class="btn danger block" data-act="resetDemo">Erase demo data</button>' : ''}
+  <p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
+}
+
+const VIEWS = { overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
+let lastTabsSig = '';
+function render() {
+  let html, title = 'Little Hours', tabs = [];
+  const p = st.profile;
+  const ready = p && st.biz && st.got.members && st.got.families;
+  if (!store || p === undefined || (p && !ready)) html = '<p class="center muted" style="margin-top:40px">Loading…</p>';
+  else if (!st.user) html = viewAuth();
+  else if (!p) { title = 'Welcome! 👋'; html = viewSetup(); }
+  else {
+    tabs = TABS[p.role] || TABS.sitter;
+    if (!tabs.some(t => t[0] === st.tab)) st.tab = tabs[0][0];
+    title = tabs.find(t => t[0] === st.tab)[1];
+    if (isParent() && st.tab === 'overview' && st.families[0]) title = st.families[0].name;
+    html = VIEWS[st.tab]();
+  }
+  $('#title').textContent = title;
+  $('#biz').textContent = p && st.biz ? st.biz.name : '';
+  const sig = tabs.map(t => t[0]).join() + '|' + st.tab;
+  if (sig !== lastTabsSig) {
+    lastTabsSig = sig;
+    $('#tabs').innerHTML = tabs.map(([k, l, i]) => `<button data-tab="${k}" ${k === st.tab ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICON[i]}</svg>${l}</button>`).join('');
+  }
+  const a = document.activeElement;   // don't wipe the settings form while someone is typing in it
+  if (a?.form?.dataset.form === 'biz' && /INPUT|SELECT/.test(a.tagName)) return;
+  $('#view').innerHTML = html;
+}
+
+/* ---------- bottom sheets ---------- */
+const sheet = $('#sheet'), sheetForm = $('#sheetForm');
+let sheetHandlers = {};
+function openSheet(html, handlers, kind = '') { sheetForm.innerHTML = html; sheetForm.dataset.kind = kind; sheetHandlers = handlers; sheet.showModal(); }
+sheetForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  const act = e.submitter?.value || 'save';
+  if (act === 'cancel') return sheet.close();
+  const btns = sheetForm.querySelectorAll('button'); btns.forEach(b => b.disabled = true);
+  try {
+    const r = await sheetHandlers[act]?.(Object.fromEntries(new FormData(sheetForm)));
+    if (r === false) return;
+    sheet.close();
+    if (typeof r === 'function') r();
+  } catch (err) { console.error(err); alert(friendly(err)); }
+  finally { btns.forEach(b => b.disabled = false); }
+});
+const sheetActions = ({ del = '', save = 'Save' } = {}) => `<div class="actions"><button class="btn" value="cancel" formnovalidate>Cancel</button>${del ? `<button class="btn danger" value="delete" formnovalidate>${del}</button>` : ''}${save ? `<button class="btn primary" value="save">${save}</button>` : ''}</div>`;
+
+function entrySheet(id, mid, fid) {
+  const e = id ? st.entries.find(x => x.id === id) : null;
+  const admin = isAdmin();
+  mid = e?.memberId ?? mid ?? st.profile.memberId;
+  const famIds = admin ? [e?.familyId ?? fid] : st.families.map(f => f.id).sort((a, b) => famName(a).localeCompare(famName(b)));
+  const lastFam = LS.getItem('lh.lastFam');
+  fid = e?.familyId ?? fid ?? (famIds.includes(lastFam) ? lastFam : famIds[0]);
+  if (!fid) return alert("You're not assigned to a family yet.");
+  const now = Date.now(), inWk = now >= curWk && now < addDays(curWk, 7);
+  const last = JSON.parse(LS.getItem('lh.lastTimes') || '{}');
+  const date = e?.date ?? dIn(inWk ? now : curWk);
+  const fixedFam = !!e || admin || famIds.length === 1;
+  sheetForm.dataset.rate = e ? e.rate : '';
+  sheetForm.dataset.mid = mid;
+  openSheet(`<h2>${e ? 'Edit hours' : 'Add hours'} ⏱️</h2>${admin ? `<p class="sub" style="margin:0">${esc(sitterName(mid))}</p>` : ''}
+    ${fixedFam ? `<input type="hidden" name="fid" value="${fid}"><p class="sub" style="margin:4px 0 0">🏡 ${esc(famName(fid))}</p>`
+      : `<label>Family<select name="fid">${famIds.map(f => `<option value="${f}" ${f === fid ? 'selected' : ''}>${esc(famName(f))}</option>`).join('')}</select></label>`}
+    <label>Day<input type="date" name="date" required value="${date}"></label>
+    <div class="two"><label>Start<input type="time" name="start" required value="${e?.start ?? last.start ?? '16:00'}"></label>
+    <label>End<input type="time" name="end" required value="${e?.end ?? last.end ?? '19:00'}"></label></div>
+    ${admin ? `<label>Pay per hour<input type="number" name="rate" required min="0" step="0.01" inputmode="decimal" value="${e?.rate ?? rateFor(mid, fid)}"></label>` : ''}
+    <label>Note<input name="note" maxlength="200" placeholder="Optional, e.g. school pickup, dinner" value="${esc(e?.note)}"></label>
+    <div class="preview" id="preview"></div>
+    <p class="hint">If End is earlier than Start, it counts as ending after midnight.</p>
+    ${sheetActions({ del: e ? 'Delete' : '' })}`, {
+    async save(fd) {
+      if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
+      const weekKey = wkKey(parseDT(fd.date));
+      if (!admin && (isLocked(mid, fd.fid, weekKey) || (e && isLocked(mid, e.familyId, e.weekKey)))) { alert("That week has already been paid, so it can't be changed. Use Send back on that week instead."); return false; }
+      const rate = admin ? round2(num(fd.rate)) : e ? e.rate : rateFor(mid, fd.fid);
+      const data = { memberId: mid, familyId: fd.fid, date: fd.date, start: fd.start, end: fd.end, rate, note: (fd.note || '').trim().slice(0, 200), weekKey,
+        createdBy: e?.createdBy ?? st.user.uid, createdAt: e?.createdAt ?? Date.now(), updatedAt: Date.now() };
+      await store.commit([{ op:'set', path:`${B()}/entries/${e?.id ?? store.newId()}`, data }]);
+      LS.setItem('lh.lastTimes', JSON.stringify({ start: fd.start, end: fd.end }));
+      if (!admin) LS.setItem('lh.lastFam', fd.fid);
+      curWk = parseDT(weekKey);
+      toast(`${fmtH(entryHours(data))} · ${money(entryAmt(data))} ${e ? 'updated' : 'added'} 🎉`);
+    },
+    async delete() {
+      if (!admin && isLocked(mid, e.familyId, e.weekKey)) { alert('That week has already been paid.'); return false; }
+      if (!confirm('Delete these hours?')) return false;
+      await store.commit([{ op:'delete', path:`${B()}/entries/${e.id}` }]); toast('Deleted');
+    }
+  }, 'entry');
+  updatePreview();
+}
+function updatePreview() {
+  const f = sheetForm.elements, pv = $('#preview'); if (!pv) return;
+  const rate = f.rate ? num(f.rate.value) : sheetForm.dataset.rate !== '' ? num(sheetForm.dataset.rate) : rateFor(sheetForm.dataset.mid, f.fid.value);
+  if (!f.date.value || !f.start.value || !f.end.value) { pv.textContent = 'Pick a day and times'; return; }
+  const h = entryHours({ start: f.start.value, end: f.end.value });
+  pv.textContent = `${fmtDate(parseDT(f.date.value), { weekday:'short', month:'short', day:'numeric' })} · ${fmtH(h)} × ${money(rate)} = ${money(h * rate)}`;
+}
+
+function paySheet(mid, fid) {
+  const key = dIn(curWk), s = pairSummary(mid, fid, key);
+  openSheet(`<h2>Mark week paid 💸</h2><div class="card flex">${avatar(sitterName(mid))}<div class="grow"><div class="name">${esc(sitterName(mid))}</div>
+    <div class="sub">${esc(famName(fid))} · ${weekLabel(curWk)} · ${fmtH(s.hours)}</div></div><div class="name">${money(s.amount)}</div></div>
+    <label>How did you pay? (optional)<input name="note" maxlength="100" placeholder="Cash, Venmo, Zelle…"></label>
+    <p class="hint">${esc(sitterName(mid))} will be asked to accept it or send it back with a comment.</p>${sheetActions({ save: 'Mark paid' })}`, {
+    async save(fd) {
+      const note = (fd.note || '').trim();
+      await store.commit([{ op:'set', path: weekPath(mid, fid, key), data: { memberId: mid, familyId: fid, weekKey: key, status:'paid', hours: round2(s.hours), amount: s.amount,
+        paidAt: Date.now(), paidBy: myName(), paidNote: note, comment:'', respondedAt: null,
+        log: [...(s.w?.log || []), { t: Date.now(), by: myName(), a:'paid', note, amount: s.amount }] } }]);
+      toast(`${sitterName(mid)} marked paid 💸`);
+    }
+  });
+}
+
+function disputeSheet(fid) {
+  const mid = st.profile.memberId, key = dIn(curWk), s = pairSummary(mid, fid, key);
+  openSheet(`<h2>Send back ↩️</h2><p class="muted" style="margin:0">Tell ${esc(famName(fid))} what's wrong with the ${money(s.w.amount)} payment for ${weekLabel(curWk)}.</p>
+    <label>Comment<input name="comment" required maxlength="300" placeholder="e.g. I also sat Thursday 4–7pm"></label>${sheetActions({ save: 'Send back' })}`, {
+    async save(fd) {
+      const c = fd.comment.trim(); if (!c) return false;
+      await store.commit([{ op:'update', path: weekPath(mid, fid, key), data: { status:'disputed', comment: c, respondedAt: Date.now(), log: [...(s.w.log || []), { t: Date.now(), by: myName(), a:'disputed', note: c }] } }]);
+      toast('Sent back');
+    }
+  });
+}
+
+function familySheet(id) {
+  const f = id ? family(id) : null;
+  const cur = f?.sitters || {};
+  const sitters = st.members.filter(m => m.role === 'sitter' && m.active).sort(byName);
+  const free = sitters.filter(m => !cur[m.id]);
+  const parents = f ? st.members.filter(m => m.role === 'payer' && m.active && m.familyId === f.id) : [];
+  const hasHours = f && st.entries.some(e => e.familyId === f.id);
+  openSheet(`<h2>${f ? esc(f.name) : 'Add a family'} 🏡</h2>
+    <label>Family name<input name="name" required maxlength="60" value="${esc(f?.name)}" placeholder="e.g. The Smiths"></label>
+    <h3 style="margin-left:0">Sitters & hourly pay</h3>
+    ${Object.entries(cur).map(([mid, s]) => `<div class="assign">${avatar(sitterName(mid), 34)}<span class="grow name">${esc(sitterName(mid))}</span>
+      <input type="number" name="rate_${mid}" min="0" step="0.01" inputmode="decimal" value="${s.rate}" aria-label="Rate">
+      <label class="check" style="margin:0;font-size:14px!important"><input type="checkbox" name="rm_${mid}"> Remove</label></div>`).join('') || '<p class="hint">No sitters yet.</p>'}
+    ${free.length ? `<div class="two" style="grid-template-columns:2fr 1fr"><label>Assign a sitter<select name="add"><option value="">Choose…</option>${free.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>
+      <label>$/hr<input type="number" name="addRate" min="0" step="0.01" inputmode="decimal"></label></div>`
+      : sitters.length ? '' : '<p class="hint">Add sitters in the People tab first.</p>'}
+    ${f ? `<h3 style="margin-left:0">Parents</h3><p class="hint" style="margin-top:0">${parents.length ? esc(parents.map(p => p.name + (p.uid ? ' ✓' : ` (code ${p.invite})`)).join(', ')) : 'None yet. Add parents in the People tab.'}</p>` : ''}
+    ${sheetActions({ del: f && !hasHours ? 'Delete' : '' })}`, {
+    async save(fd) {
+      const name = fd.name.trim(); if (!name) return false;
+      const map = {};
+      for (const [mid, s] of Object.entries(cur)) if (!fd['rm_' + mid]) map[mid] = { name: sitterName(mid), kind: kindOf(mid), rate: round2(num(fd['rate_' + mid], s.rate)) };
+      if (fd.add) map[fd.add] = { name: sitterName(fd.add), kind: kindOf(fd.add), rate: round2(num(fd.addRate, member(fd.add)?.rate ?? 0)) };
+      const data = { name, sitters: map, sitterIds: Object.keys(map) };
+      const fid = f?.id ?? store.newId();
+      await store.commit([f ? { op:'update', path:`${B()}/families/${fid}`, data } : { op:'set', path:`${B()}/families/${fid}`, data: { ...data, createdAt: Date.now() } }]);
+      toast(f ? 'Saved' : `${name} added 🏡`);
+    },
+    async delete() {
+      if (parents.length && !confirm(`${parents.length} parent(s) are linked to this family. Delete anyway?`)) return false;
+      if (!confirm(`Delete ${f.name}?`)) return false;
+      await store.commit([{ op:'delete', path:`${B()}/families/${f.id}` }]); toast('Deleted');
+    }
+  }, 'family');
+}
+
+function memberSheet(id, role) {
+  const m = id ? member(id) : null; role = m?.role ?? role;
+  const owner = m && m.uid === st.biz.ownerUid;
+  const fams = [...st.families].sort(byName);
+  const title = m ? esc(m.name) : { sitter:'Add a sitter or nanny 💜', payer:'Add a parent 👪', admin:'Add an admin ⭐' }[role];
+  openSheet(`<h2>${title}</h2>
+    <label>Name<input name="name" required maxlength="60" autocomplete="off" value="${esc(m?.name)}"></label>
+    ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
+    <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}>
+      <label>Type<select name="kind">${KINDS.map(k => `<option ${k === (m?.kind || 'Babysitter') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label>Usual hourly pay<input type="number" name="rate" min="0" step="0.01" inputmode="decimal" value="${m ? m.rate : ''}" placeholder="0.00"></label>
+      ${fams.length ? `<label style="margin-bottom:4px">Works for</label>` + fams.map(f => `<label class="check" style="margin-top:6px"><input type="checkbox" name="fam_${f.id}" ${m && f.sitters?.[m.id] ? 'checked' : ''}> ${esc(f.name)}${m && f.sitters?.[m.id] ? ` <span class="sub">(${money(f.sitters[m.id].rate)}/hr)</span>` : ''}</label>`).join('')
+        : '<p class="hint">Add a family first to assign this sitter.</p>'}
+      <p class="hint">Change a sitter's pay for one family in the Families tab. New pay applies to hours added from now on.</p>
+    </div>
+    <div data-for="payer" ${role === 'payer' ? '' : 'hidden'}>
+      <label>Family<select name="fid">${fams.map(f => `<option value="${f.id}" ${m?.familyId === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="new" ${fams.length ? '' : 'selected'}>+ New family…</option></select></label>
+      <label data-newfam ${fams.length ? 'hidden' : ''}>New family name<input name="newFam" maxlength="60" placeholder="e.g. The Smiths"></label>
+      <p class="hint">Parents see and pay only their own family's sitter hours.</p>
+    </div>
+    <div data-for="admin" ${role === 'admin' ? '' : 'hidden'}><p class="hint">Admins can see everything, set up families, and assign sitters.</p></div>
+    ${m && !owner ? `<p class="hint">${m.uid ? (m.active ? 'Joined ✓' : 'Removed') : `Not joined yet. Invite code: <b>${esc(m.invite)}</b>`}</p>
+      <div class="btnrow">${!m.uid ? `<button type="button" class="btn soft small" data-act="shareInvite" data-id="${m.id}">Send invite</button>` : ''}
+      <button class="btn small" value="reinvite" formnovalidate>New invite code</button></div>` : ''}
+    ${sheetActions({ del: m && !owner && m.active ? 'Remove' : '', save: m ? 'Save' : 'Save & get code' })}`, {
+    async save(fd) {
+      const name = fd.name.trim(); if (!name) { alert('Type a name.'); return false; }
+      const r = fd.role || role, mid = m?.id ?? store.newId(), ops = [];
+      let fid = null;
+      if (r === 'payer') {
+        if (fd.fid === 'new' || !fd.fid) {
+          const fn = (fd.newFam || '').trim(); if (!fn) { alert('Pick a family or type a new family name.'); return false; }
+          fid = store.newId(); ops.push({ op:'set', path:`${B()}/families/${fid}`, data: { name: fn, sitters: {}, sitterIds: [], createdAt: Date.now() } });
+        } else fid = fd.fid;
+      }
+      const rate = r === 'sitter' ? round2(Math.max(0, num(fd.rate))) : (m?.rate || 0);
+      const kind = r === 'sitter' ? (KINDS.includes(fd.kind) ? fd.kind : 'Babysitter') : null;
+      for (const f of st.families) {   // keep sitter ↔ family assignments in sync
+        const map = { ...(f.sitters || {}) }, has = !!map[mid], want = r === 'sitter' && !!fd['fam_' + f.id];
+        if (want && !has) map[mid] = { name, kind, rate };
+        else if (!want && has) delete map[mid];
+        else if (has && (map[mid].name !== name || map[mid].kind !== kind)) map[mid] = { ...map[mid], name, kind };
+        else continue;
+        ops.push({ op:'update', path:`${B()}/families/${f.id}`, data: { sitters: map, sitterIds: Object.keys(map) } });
+      }
+      if (m) {
+        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid } });
+        if (m.uid && (r !== m.role || fid !== (m.familyId ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid } });
+        if (!m.uid && m.invite) ops.push({ op:'set', path:`invites/${m.invite}`, data: { bizId: st.profile.bizId, memberId: mid, role: r, name, bizName: st.biz.name, familyId: fid } });
+        await store.commit(ops); toast('Saved'); return;
+      }
+      const code = inviteCode();
+      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, uid: null, active: true, invite: code, familyId: fid, createdAt: Date.now() } },
+               { op:'set', path:`invites/${code}`, data: { bizId: st.profile.bizId, memberId: mid, role: r, name, bizName: st.biz.name, familyId: fid } });
+      await store.commit(ops);
+      return () => inviteSheet({ id: mid, name, role: r, kind, invite: code });
+    },
+    async reinvite() {
+      if (m.uid && !confirm(`This signs ${m.name} out. They'll need the new code to get back in. Continue?`)) return false;
+      const code = inviteCode(), ops = [
+        { op:'set', path:`invites/${code}`, data: { bizId: st.profile.bizId, memberId: m.id, role: m.role, name: m.name, bizName: st.biz.name, familyId: m.familyId ?? null } },
+        { op:'update', path:`${B()}/members/${m.id}`, data: { invite: code, uid: null, active: true } }];
+      if (m.invite) ops.push({ op:'delete', path:`invites/${m.invite}` });
+      if (m.uid) ops.push({ op:'delete', path:`users/${m.uid}` });
+      await store.commit(ops);
+      return () => inviteSheet({ id: m.id, name: m.name, role: m.role, kind: m.kind, invite: code });
+    },
+    async delete() {
+      if (!confirm(`Remove ${m.name}? They lose access. Their hours and history are kept.`)) return false;
+      const ops = [{ op:'update', path:`${B()}/members/${m.id}`, data: { active: false } }];
+      if (m.uid) ops.push({ op:'delete', path:`users/${m.uid}` });
+      if (m.invite && !m.uid) ops.push({ op:'delete', path:`invites/${m.invite}` });
+      await store.commit(ops); toast(`${m.name} removed`);
+    }
+  }, 'member');
+}
+let lastInvite = null;
+function inviteSheet(m) {
+  lastInvite = m;
+  openSheet(`<h2>Invite ${esc(m.name)} 🎟️</h2><p class="muted" style="margin:0">Send them the app link and this code. They create an account, tap <b>I have an invite code</b>, and type it in.</p>
+    <div class="code">${esc(m.invite)}</div><button type="button" class="btn primary block" data-act="shareInvite" data-id="${m.id}">Text / share invite</button>
+    <div class="actions"><button class="btn" value="cancel">Done</button></div>`, {});
+}
+async function shareInvite(mid) {
+  const m = (lastInvite?.id === mid ? lastInvite : null) || member(mid); if (!m) return;
+  const text = `Hi ${m.name.split(' ')[0]}! You're invited to ${st.biz.name} on Little Hours as a ${(m.role === 'sitter' ? (m.kind || 'Babysitter') : ROLE[m.role]).toLowerCase()}.\n1. Open ${location.origin + location.pathname}\n2. Create an account\n3. Tap "I have an invite code" and enter: ${m.invite}`;
+  if (navigator.share) { try { await navigator.share({ text }); } catch {} }
+  else { try { await navigator.clipboard.writeText(text); toast('Invite copied. Paste it in a text!'); } catch { alert(text); } }
+}
+
+/* ---------- forms on screens ---------- */
+const FORMS = {
+  async auth(fd) {
+    const email = (fd.email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter your email address (like name@gmail.com).');
+    if ((fd.pw || '').length < 6) throw new Error('Password must be at least 6 characters.');
+    await (authMode === 'signup' ? store.signUp(email, fd.pw) : store.signIn(email, fd.pw));
+  },
+  async join(fd) {
+    const code = (fd.code || '').trim().toUpperCase();
+    if (!code) throw new Error('Type the invite code first.');
+    const inv = await store.get(`invites/${code}`);
+    if (!inv) throw new Error("That code wasn't found. Check it, or ask your admin for a new one.");
+    if (!confirm(`Join ${inv.bizName} as ${inv.name} (${ROLE[inv.role]})?`)) return;
+    try {
+      await store.commit([
+        { op:'update', path:`businesses/${inv.bizId}/members/${inv.memberId}`, data: { uid: st.user.uid } },
+        { op:'set', path:`users/${st.user.uid}`, data: { bizId: inv.bizId, memberId: inv.memberId, role: inv.role, familyId: inv.familyId ?? null, invite: code, email: st.user.email } }]);
+    } catch (e) {
+      if (e.code === 'permission-denied') throw new Error('That invite code was already used. Ask your admin for a new one.');
+      throw e;
+    }
+  },
+  async create(fd) {
+    if (!fd.biz.trim() || !fd.name.trim()) throw new Error('Type a group name and your name.');
+    const bizId = store.newId(), mid = store.newId(), uid = st.user.uid;
+    await store.commit([
+      { op:'set', path:`businesses/${bizId}`, data: { name: fd.biz.trim(), ownerUid: uid, currency: fd.cur, weekStart: +fd.ws, createdAt: Date.now() } },
+      { op:'set', path:`businesses/${bizId}/members/${mid}`, data: { name: fd.name.trim(), role:'admin', rate: 0, uid, active: true, invite: null, familyId: null, createdAt: Date.now() } },
+      { op:'set', path:`users/${uid}`, data: { bizId, memberId: mid, role:'admin', familyId: null, email: st.user.email } }]);
+  },
+  async biz(fd) {
+    if (!fd.name.trim()) throw new Error('Type a group name.');
+    await store.commit([{ op:'update', path: B(), data: { name: fd.name.trim(), currency: fd.cur } }]);
+    document.activeElement?.blur(); toast('Saved');
+  }
+};
+
+/* ---------- events ---------- */
+const ACT = {
+  prevWk() { curWk = addDays(curWk, -7); render(); },
+  nextWk() { curWk = addDays(curWk, 7); render(); },
+  thisWk() { curWk = wkOf(Date.now()); render(); },
+  openPair(_, el) { st.detail = { mid: el.dataset.mid, fid: el.dataset.fid }; if (el.dataset.key) curWk = parseDT(el.dataset.key); render(); scrollTo(0, 0); },
+  back() { st.detail = null; render(); },
+  gotoWeek(_, el) { curWk = parseDT(el.dataset.key); if (isSitter()) st.tab = 'hours'; render(); scrollTo(0, 0); },
+  addEntry(_, el) { entrySheet(null, el.dataset.mid, el.dataset.fid); },
+  editEntry(id) { entrySheet(id); },
+  markPaid(_, el) { paySheet(el.dataset.mid, el.dataset.fid); },
+  async undoPaid(_, el) {
+    if (!confirm('Undo this payment? The week goes back to Not paid.')) return;
+    try { await store.commit([{ op:'delete', path: weekPath(el.dataset.mid, el.dataset.fid, dIn(curWk)) }]); } catch (e) { onErr(e); }
+  },
+  async accept(_, el) {
+    const mid = st.profile.memberId, fid = el.dataset.fid, key = dIn(curWk), s = pairSummary(mid, fid, key);
+    if (!confirm(`Confirm you received ${money(s.w.amount)} from ${famName(fid)}?`)) return;
+    try {
+      await store.commit([{ op:'update', path: weekPath(mid, fid, key), data: { status:'accepted', respondedAt: Date.now(), log: [...(s.w.log || []), { t: Date.now(), by: myName(), a:'accepted' }] } }]);
+      toast('Confirmed. Thanks! 💜');
+    } catch (e) { onErr(e); }
+  },
+  dispute(_, el) { disputeSheet(el.dataset.fid); },
+  addFamily() { familySheet(null); },
+  editFamily(id) { familySheet(id); },
+  addMember(_, el) { memberSheet(null, el.dataset.role); },
+  editMember(id) { memberSheet(id); },
+  shareInvite(id) { shareInvite(id); },
+  authMode(_, el) { authMode = el.dataset.mode; render(); },
+  showPw(_, el) { el.form.elements.pw.type = el.checked ? 'text' : 'password'; },
+  async resetPw(_, el) {
+    const f = el.form, msg = f.querySelector('.formmsg'), email = f.elements.email.value.trim();
+    msg.classList.remove('ok');
+    if (!email) { msg.textContent = 'Type your email first, then tap Forgot password.'; return; }
+    try { await store.resetPw(email); msg.classList.add('ok'); msg.textContent = 'Check your email for a reset link.'; }
+    catch (e) { msg.textContent = friendly(e); }
+  },
+  async signOut() { if (confirm('Sign out?')) await store.signOut(); },
+  resetDemo() { if (confirm('Erase all demo accounts and data on this device?')) store.reset(); }
+};
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]');
+  if (t) { if (sheet.open) sheet.close(); st.tab = t.dataset.tab; st.detail = null; render(); scrollTo(0, 0); return; }
+  const b = e.target.closest('[data-act]');
+  if (b && ACT[b.dataset.act]) { if (b.type !== 'checkbox') e.preventDefault(); ACT[b.dataset.act](b.dataset.id, b); }
+});
+document.addEventListener('submit', async e => {
+  const f = e.target; if (!f.dataset.form) return;
+  e.preventDefault();
+  const msg = f.querySelector('.formmsg'); if (msg) { msg.textContent = ''; msg.classList.remove('ok'); }
+  const btns = f.querySelectorAll('button'); btns.forEach(b => b.disabled = true);
+  try { await FORMS[f.dataset.form](Object.fromEntries(new FormData(f))); }
+  catch (err) { console.error(err); if (msg && msg.isConnected) msg.textContent = friendly(err); else alert(friendly(err)); }
+  finally { btns.forEach(b => b.disabled = false); }
+});
+sheetForm.addEventListener('input', e => {
+  const k = sheetForm.dataset.kind, t = e.target;
+  if (k === 'entry') updatePreview();
+  if (k === 'family' && t.name === 'add' && sheetForm.elements.addRate) sheetForm.elements.addRate.value = member(t.value)?.rate ?? '';
+  if (k === 'member' && t.name === 'role') sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value);
+  if (k === 'member' && t.name === 'fid') sheetForm.querySelector('[data-newfam]').hidden = t.value !== 'new';
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !sheet.open) render(); });
+
+/* ---------- start ---------- */
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+const CFG = window.HOURTRACK_FIREBASE;
+try { store = CFG?.apiKey ? await firebaseStore(CFG) : localStore(); }
+catch (e) { $('#view').innerHTML = empty('📡', "Can't connect", 'Check your internet connection and reopen the app.'); throw e; }
+store.onAuth(startSession);
+window.__ht = { st, store, ACT, FORMS }; // used by tests
+</script>
+</body>
+</html>

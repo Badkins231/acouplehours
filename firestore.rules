@@ -1,0 +1,98 @@
+rules_version = '2';
+// Little Hours security rules.
+// Paste into Firebase console → Firestore Database → Rules → Publish.
+//  - Admins see and manage everything in their group.
+//  - Parents (role "payer") see only their own family's sitter hours, and can mark them paid.
+//  - Sitters see only their own hours and payments, can't change their pay rate,
+//    can't edit a week once it's paid (unless they sent it back), and can only
+//    accept or send back a payment.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function userPath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function me() { return get(userPath()).data; }
+    function inBiz(b) { return signedIn() && exists(userPath()) && me().bizId == b; }
+    function isAdmin(b) { return inBiz(b) && me().role == 'admin'; }
+    function isParentOf(b, f) { return inBiz(b) && me().role == 'payer' && me().familyId == f; }
+    function isSitter(b, mid) { return inBiz(b) && me().role == 'sitter' && me().memberId == mid; }
+    function bizPath(b) { return /databases/$(database)/documents/businesses/$(b); }
+    function newBizByMe(b) { return !exists(bizPath(b)) && getAfter(bizPath(b)).data.ownerUid == request.auth.uid; }
+    function invite(code) { return get(/databases/$(database)/documents/invites/$(code)).data; }
+    function memberAfter(b, m) { return getAfter(/databases/$(database)/documents/businesses/$(b)/members/$(m)).data; }
+    function fam(b, f) { return get(/databases/$(database)/documents/businesses/$(b)/families/$(f)).data; }
+    function weekDoc(b, d) { return /databases/$(database)/documents/businesses/$(b)/weeks/$(d.memberId + '_' + d.familyId + '_' + d.weekKey); }
+    function notLocked(b, d) { return !exists(weekDoc(b, d)) || get(weekDoc(b, d)).data.status == 'disputed'; }
+    function validEntry(d) {
+      return d.memberId is string && d.familyId is string && d.date is string && d.start is string && d.end is string
+        && d.weekKey is string && d.rate is number && d.note is string && d.note.size() <= 200;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid && (
+        (request.resource.data.role == 'admin' && newBizByMe(request.resource.data.bizId))
+        || (invite(request.resource.data.invite).bizId == request.resource.data.bizId
+            && invite(request.resource.data.invite).memberId == request.resource.data.memberId
+            && invite(request.resource.data.invite).role == request.resource.data.role
+            && invite(request.resource.data.invite).familyId == request.resource.data.familyId
+            && memberAfter(request.resource.data.bizId, request.resource.data.memberId).uid == uid));
+      allow update: if isAdmin(resource.data.bizId) && request.resource.data.bizId == resource.data.bizId
+        && request.resource.data.memberId == resource.data.memberId;
+      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin(resource.data.bizId);
+    }
+
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create, update: if isAdmin(request.resource.data.bizId);
+      allow delete: if isAdmin(resource.data.bizId);
+    }
+
+    match /businesses/{b} {
+      allow read: if inBiz(b);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin(b) && request.resource.data.ownerUid == resource.data.ownerUid;
+
+      match /members/{m} {
+        allow read: if isAdmin(b) || (inBiz(b) && resource.data.uid == request.auth.uid);
+        allow create: if isAdmin(b) || newBizByMe(b);
+        allow update: if isAdmin(b) || (
+          resource.data.uid == null && request.resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid'])
+          && getAfter(userPath()).data.memberId == m);
+        allow delete: if isAdmin(b);
+      }
+
+      match /families/{f} {
+        allow read: if isAdmin(b) || isParentOf(b, f)
+          || (inBiz(b) && me().role == 'sitter' && me().memberId in resource.data.sitterIds);
+        allow write: if isAdmin(b);
+      }
+
+      match /entries/{e} {
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId);
+        allow create: if validEntry(request.resource.data) && (isAdmin(b) || (
+          isSitter(b, request.resource.data.memberId) && notLocked(b, request.resource.data)
+          && fam(b, request.resource.data.familyId).sitters[request.resource.data.memberId].rate == request.resource.data.rate));
+        allow update: if validEntry(request.resource.data) && (isAdmin(b) || (
+          isSitter(b, resource.data.memberId) && isSitter(b, request.resource.data.memberId)
+          && request.resource.data.familyId == resource.data.familyId
+          && request.resource.data.rate == resource.data.rate
+          && notLocked(b, resource.data) && notLocked(b, request.resource.data)));
+        allow delete: if isAdmin(b) || (isSitter(b, resource.data.memberId) && notLocked(b, resource.data));
+      }
+
+      match /weeks/{w} {
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId);
+        allow create: if isAdmin(b) || (isParentOf(b, request.resource.data.familyId) && request.resource.data.status == 'paid'
+          && w == request.resource.data.memberId + '_' + request.resource.data.familyId + '_' + request.resource.data.weekKey);
+        allow update: if isAdmin(b)
+          || (isParentOf(b, resource.data.familyId) && request.resource.data.familyId == resource.data.familyId
+              && request.resource.data.memberId == resource.data.memberId && request.resource.data.status == 'paid')
+          || (isSitter(b, resource.data.memberId) && resource.data.status == 'paid'
+              && request.resource.data.status in ['accepted', 'disputed']
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'comment', 'respondedAt', 'log']));
+        allow delete: if isAdmin(b) || isParentOf(b, resource.data.familyId);
+      }
+    }
+  }
+}

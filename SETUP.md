@@ -1,0 +1,88 @@
+# Little Hours: set up for real phones (about 15 minutes)
+
+Little Hours is free to run. To have it working on several phones you need two free things:
+1. **Firebase** (Google): stores the shared hours and handles logins.
+2. **A web link** (GitHub Pages or Netlify): where everyone opens the app.
+
+Until Firebase is connected, the app runs in **demo mode**, where each phone only sees its own data.
+
+---
+
+## Part A: Firebase (about 10 minutes, one time)
+
+1. Go to **https://console.firebase.google.com** and sign in with any Google account.
+2. Click **Create a project** → name it `little-hours` → you can turn **off** Google Analytics → **Create project**.
+3. Left menu: **Build → Authentication → Get started**.
+   Click **Email/Password** → switch on the first toggle → **Save**.
+4. Left menu: **Build → Firestore Database → Create database**.
+   Pick a location near you → choose **Start in production mode** → **Create**.
+5. Still in Firestore, open the **Rules** tab. Delete everything there, paste in the whole
+   contents of the `firestore.rules` file from this folder, and click **Publish**.
+6. Click the **gear icon** (top left) → **Project settings**. Scroll to **Your apps** → click the **`</>`** (Web) icon →
+   nickname `little-hours` → **Register app**. (Skip "Firebase Hosting".)
+7. You'll see a block like this. **Copy it** (paste it to Claude, or put it in `config.js` yourself):
+   ```js
+   const firebaseConfig = {
+     apiKey: "AIza...",
+     authDomain: "little-hours-xxxx.firebaseapp.com",
+     projectId: "little-hours-xxxx",
+     storageBucket: "...",
+     messagingSenderId: "...",
+     appId: "1:...:web:..."
+   };
+   ```
+   These values aren't passwords. They're safe to put in the app because access is protected by the rules from step 5.
+
+## Part B: Put it online
+
+- **GitHub Pages** (Claude can do this for you): creates a free link like `https://yourname.github.io/little-hours/`.
+- **Netlify Drop**: go to https://app.netlify.com/drop, sign up free, and drag this whole folder onto the page.
+
+Then in Firebase: **Authentication → Settings → Authorized domains → Add domain** → add your link's domain
+(for example `yourname.github.io`).
+
+---
+
+## Part C: The 4-phone demo
+
+Example cast: **you = Admin**, one **Parent**, two **Sitters**. Each phone needs its own email address.
+
+**Phone 1: you (Admin)**
+1. Open the link in **Safari** → Share button → **Add to Home Screen** → open **Little Hours** from the home screen.
+2. **Create account** (your email + a password).
+3. Under **✨ Set it up (admin)**: group name (e.g. "Sunny Sitters"), your name → **Create group**.
+4. Follow the **Getting started** checklist:
+   - **Families → + Add a family**, e.g. "Smith Family".
+   - **People → + Sitter**: name, usual hourly pay, tick **Smith Family** → **Save & get code**.
+     A 6-letter **invite code** appears. Tap **Text / share invite** to text it to that sitter. Do the same for sitter #2.
+   - **People → + Parent**: name, family = Smith Family → **Save & get code** → text it to the parent.
+
+**Phones 2, 3 and 4: Parent, Sitter A, Sitter B** (each on their own phone)
+1. Open the link you texted → Share → **Add to Home Screen** → open it.
+2. **Create account** with their own email + password.
+3. Tap **🎟️ I have an invite code**, type the 6 letters, then **Join**.
+
+**Try the whole flow**
+1. **Sitter phone:** My Hours → **+ Add hours** → 4:00 PM to 7:00 PM (today is filled in, and the day can be changed).
+   The app shows `3 hrs × $18 = $54`.
+2. **Parent phone:** Pay tab shows **Still owed $54** → tap the sitter → **💸 Mark week paid** → "Venmo".
+3. **Sitter phone:** shows **Please confirm** → **Yes, accept ✓**, or **Send back** with a comment
+   ("I also sat Tuesday 4–6").
+4. If it was sent back, the **Parent** sees the comment, the sitter adds the missing hours, and the parent taps **Mark paid again**.
+5. **Admin phone:** Overview shows every family and sitter, who's paid, and who's still owed.
+
+### Who sees what
+| | Admin | Parent | Sitter |
+|---|---|---|---|
+| Set up families, add people, assign sitters, change pay | ✅ | ❌ | ❌ |
+| See hours | Everyone's | Their family's sitters | Only their own |
+| Add / edit hours | ✅ | ❌ | Their own, until paid |
+| Mark a week paid | ✅ | Their family | ❌ |
+| Accept or send back a payment | ❌ | ❌ | ✅ |
+
+### Good to know
+- **Invite codes** work once. If someone loses theirs or gets a new phone, go to People → tap them → **New invite code**.
+- A sitter can work for **several families**. Tick each family on the sitter, and set a different hourly pay per family in **Families**.
+- **Changing pay** affects only hours added from then on.
+- **Removing someone** stops their access but keeps their history.
+- **Forgot password?** is on the Sign in screen (works once Firebase is connected).
