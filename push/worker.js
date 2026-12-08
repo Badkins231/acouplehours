@@ -149,6 +149,8 @@ async function handleNotify(env, body) {
   const sitterName = sitter?.name || 'Your sitter';
   const parents = members.filter(m => m.role === 'payer' && m.familyId === doc.familyId);
   const admins = members.filter(m => m.role === 'admin');
+  const watchers = members.filter(m => m.role === 'watcher' && (m.watchIds || []).includes(doc.memberId));   // the sitter's own parents
+  let extra = [];   // [people, message] for anyone who gets a differently worded message
   const isAdmin = me.role === 'admin', isTheSitter = me.role === 'sitter' && me.memberId === doc.memberId, isTheParent = me.role === 'payer' && me.familyId === doc.familyId;
   const others = list => list.filter(m => m.uid && m.uid !== uid);
   let to = [], msg;
@@ -157,11 +159,12 @@ async function handleNotify(env, body) {
     if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
     const h = hoursOf(doc);
     msg = { title: `${sitterName} added hours 🕒`, body: `${fmtH(h)} on ${fmtDay(doc.date)} · ${money(h * doc.rate)}${doc.note ? ' · ' + doc.note : ''}`, url: APP_URL };
-    to = others(parents);
+    to = others([...parents, ...admins, ...watchers]);
   } else if (body.kind === 'paid' && path.includes('/weeks/')) {
     if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
     msg = { title: `${famName} paid you 💸`, body: `${money(doc.amount)} for the week of ${fmtDay(doc.weekKey)}. Tap to confirm or send back.`, url: APP_URL };
     to = others([sitter].filter(Boolean));
+    extra = [[others(watchers), { title: `${famName} paid ${sitterName} 💸`, body: `${money(doc.amount)} for the week of ${fmtDay(doc.weekKey)}.`, url: APP_URL }]];
   } else if (body.kind === 'reply' && path.includes('/weeks/')) {
     if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
     msg = doc.status === 'disputed'
@@ -170,8 +173,9 @@ async function handleNotify(env, body) {
     to = others([...parents, ...admins]);
   } else return [400, { error: 'unknown kind' }];
 
-  const uids = [...new Set(to.map(m => m.uid))];
-  const counts = await Promise.all(uids.map(u => pushToUid(env, u, msg)));
+  const jobs = [[to, msg], ...extra], done = new Set(), work = [];
+  for (const [people, m] of jobs) for (const p of people) if (!done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, m)); }
+  const counts = await Promise.all(work);
   return [200, { sent: counts.reduce((a, b) => a + b, 0) }];
 }
 

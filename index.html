@@ -202,7 +202,7 @@ const AUTH_ERR = {
 const friendly = e => AUTH_ERR[e?.code] || e?.message || String(e);
 const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const CURRENCIES = ['USD','CAD','EUR','GBP','AUD','NZD','MXN','INR','PHP','ZAR','JPY'];
-const ROLE = { admin:'Admin', payer:'Parent', sitter:'Sitter' };
+const ROLE = { admin:'Admin', payer:'Parent', sitter:'Sitter', watcher:"Sitter's parent" };
 const normEmail = e => (e || '').trim().toLowerCase();
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -281,6 +281,7 @@ let store, bizUnsubs = [], userUnsub = null;
 const isAdmin = () => st.profile?.role === 'admin';
 const isParent = () => st.profile?.role === 'payer';
 const isSitter = () => st.profile?.role === 'sitter';
+const isWatcher = () => st.profile?.role === 'watcher';
 const B = () => `businesses/${st.profile.bizId}`;
 const member = id => st.members.find(m => m.id === id);
 const family = id => st.families.find(f => f.id === id);
@@ -352,6 +353,20 @@ function subscribeBiz() {
     for (const c of ['members', 'families', 'entries', 'weeks']) bizUnsubs.push(store.watch(C(c), null, set(c), onErr));
     return;
   }
+  if (p.role === 'watcher') {   // a sitter's parent: read-only view of the sitters they're linked to
+    const ids = p.watchIds || [], kids = {}, ent = {}, wks = {}, fams = {}, famSub = {};
+    let mine = [];
+    const pub = () => { st.members = [...mine, ...Object.values(kids)]; st.entries = Object.values(ent).flat(); st.weeks = Object.values(wks).flat(); st.families = Object.values(fams); render(); };
+    const needFams = () => { for (const fid of new Set([...st.entries, ...st.weeks].map(x => x.familyId))) if (fid && !famSub[fid]) {
+      famSub[fid] = true; bizUnsubs.push(store.watchDoc(`${C('families')}/${fid}`, d => { if (d) fams[fid] = d; else delete fams[fid]; pub(); }, () => {})); } };
+    st.got.families = true;
+    bizUnsubs.push(store.watch(C('members'), ['uid', '==', st.user.uid], d => { mine = d; st.got.members = true; pub(); }, onErr));
+    for (const id of ids) bizUnsubs.push(
+      store.watchDoc(`${C('members')}/${id}`, d => { if (d) kids[id] = d; else delete kids[id]; pub(); }, () => {}),
+      store.watch(C('entries'), ['memberId', '==', id], d => { ent[id] = d; pub(); needFams(); }, onErr),
+      store.watch(C('weeks'), ['memberId', '==', id], d => { wks[id] = d; pub(); needFams(); }, onErr));
+    return;
+  }
   bizUnsubs.push(store.watch(C('members'), ['uid', '==', st.user.uid], set('members'), onErr));
   if (p.role === 'payer') {
     bizUnsubs.push(
@@ -378,7 +393,8 @@ const ICON = {
 const TABS = {
   admin: [['overview','Overview','pay'], ['families','Families','home'], ['people','People','team'], ['settings','Settings','gear']],
   payer: [['overview','Pay','pay'], ['account','Account','gear']],
-  sitter: [['hours','My Hours','clock'], ['history','History','cal'], ['account','Account','gear']]
+  sitter: [['hours','My Hours','clock'], ['history','History','cal'], ['account','Account','gear']],
+  watcher: [['watch','Hours','clock'], ['account','Account','gear']]
 };
 const demoNote = () => (!LS.ok ? `<div class="demo" style="background:var(--danger-2);color:var(--danger)"><b>This browser is blocking saving</b> (private mode or an app preview). Open the link in Safari or Chrome instead.</div>` : '')
   + (store.demo ? `<div class="demo"><b>Demo mode:</b> works on this one device only. To use it on several phones, connect Firebase (see SETUP.md).</div>` : '');
@@ -422,7 +438,7 @@ function notify(kind, path) {
   store.idToken().then(t => t && fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, path }), keepalive: true }))
     .catch(e => console.warn('notify failed', e));
 }
-const pushWhat = () => isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters add hours or reply to a payment';
+const pushWhat = () => isWatcher() ? 'when your sitter adds hours or gets paid' : isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters add hours or reply to a payment';
 function pushCard() {
   if (!pushReady()) return '';
   if (!pushCapable() || !standalone()) return `<div class="card"><div class="name">🔔 Notifications</div><p class="sub" style="margin:4px 0 0">To get notifications, add Little Hours to your Home Screen (Safari: Share → Add to Home Screen) and open it from the icon.</p></div>`;
@@ -491,7 +507,7 @@ function historyRows(pairs) {
   if (!pairs.length) return '<p class="muted center">No hours yet.</p>';
   return '<div class="list">' + pairs.map(({ mid, fid, key }) => {
     const s = pairSummary(mid, fid, key), stt = statusOf(s);
-    return `<button class="row" data-act="gotoWeek" data-key="${key}"><div class="grow"><div class="name">${isSitter() ? esc(famName(fid)) + ' · ' : ''}Week of ${fmtDate(parseDT(key), { month:'short', day:'numeric', year:'numeric' })}</div>
+    return `<button class="row" data-act="gotoWeek" data-key="${key}"><div class="grow"><div class="name">${isWatcher() ? esc(sitterName(mid)) + ' · ' + esc(famName(fid)) + ' · ' : isSitter() ? esc(famName(fid)) + ' · ' : ''}Week of ${fmtDate(parseDT(key), { month:'short', day:'numeric', year:'numeric' })}</div>
       <div class="sub">${fmtH(s.hours)} · ${money(s.amount)}</div></div><span class="badge ${stt.c}">${stt.t}</span></button>`;
   }).join('') + '</div>';
 }
@@ -620,14 +636,14 @@ function viewPeople() {
   const ms = [...st.members].sort(byName);
   const row = m => {
     const extra = m.role === 'sitter' ? `${m.kind || 'Babysitter'} · ${money(m.rate)}/hr · ${st.families.filter(f => f.sitters?.[m.id]).map(f => f.name).join(', ') || 'no family yet'}`
-      : m.role === 'payer' ? famName(m.familyId) : 'Admin';
+      : m.role === 'payer' ? famName(m.familyId) : m.role === 'watcher' ? 'Parent of ' + ((m.watchIds || []).map(sitterName).join(', ') || 'no one yet') : 'Admin';
     return `<button class="row" data-act="editMember" data-id="${m.id}">${avatar(m.name)}<div class="grow"><div class="name">${esc(m.name)}${m.uid === st.biz.ownerUid ? ' <span class="badge">Owner</span>' : ''}</div>
       <div class="sub">${esc(extra)}</div>${m.joinedEmail || m.email ? `<div class="sub">✉️ ${esc(m.joinedEmail || m.email)}</div>` : ''}</div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
   };
   const sect = (t, a) => a.length ? `<h3>${t}</h3><div class="list">${a.map(row).join('')}</div>` : '';
-  return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button><button class="btn soft" data-act="addMember" data-role="admin">+ Admin</button></div>`
+  return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button><button class="btn soft" data-act="addMember" data-role="watcher">+ Sitter's parent</button><button class="btn soft" data-act="addMember" data-role="admin">+ Admin</button></div>`
     + sect('💜 Sitters & nannies', ms.filter(m => m.role === 'sitter' && m.active)) + sect('👪 Parents', ms.filter(m => m.role === 'payer' && m.active))
-    + sect('⭐ Admins', ms.filter(m => m.role === 'admin' && m.active)) + sect('Removed', ms.filter(m => !m.active));
+    + sect("👀 Sitters' parents", ms.filter(m => m.role === 'watcher' && m.active)) + sect('⭐ Admins', ms.filter(m => m.role === 'admin' && m.active)) + sect('Removed', ms.filter(m => !m.active));
 }
 
 function viewHours() {   // sitter
@@ -653,11 +669,29 @@ function viewHistory() {   // sitter
     <h3>Weeks · tap to open</h3>` + historyRows(pairsOf(() => true));
 }
 
-function viewAccount() {   // parent + sitter
+function viewWatch() {   // sitter's parent: read-only
+  const key = dIn(curWk), ids = st.profile.watchIds || [];
+  let h = weekNav();
+  for (const mid of ids) {
+    const pairs = pairsOf(x => x.memberId === mid && x.weekKey === key), sums = pairs.map(p => pairSummary(mid, p.fid, key));
+    h += `<h3>${esc(sitterName(mid))}</h3>`;
+    if (!pairs.length) { h += '<p class="muted" style="margin:0 6px">No hours this week.</p>'; continue; }
+    h += `<div class="card hero"><div class="sub">This week</div><div class="big">${fmtH(sum(sums, s => s.hours))} · ${money(sum(sums, s => s.amount))}</div></div>`;
+    for (const p of pairs) {
+      const s = pairSummary(mid, p.fid, key), stt = statusOf(s);
+      h += `<div class="flex" style="margin:12px 6px 6px"><b class="grow">${esc(famName(p.fid))}</b><span class="badge ${stt.c}">${stt.t}</span></div>` + entriesList(s, false);
+    }
+  }
+  if (!ids.length) h += empty('👀', 'No sitters linked yet', 'Ask your admin to link you to your sitter.');
+  return h + '<h3>Past weeks</h3>' + historyRows(pairsOf(x => ids.includes(x.memberId) && x.weekKey !== key));
+}
+
+function viewAccount() {   // parent + sitter + sitter's parent
   const m = myMember();
   let h = demoNote() + `<div class="card flex">${avatar(m?.name || '?', 52)}<div class="grow"><div class="name">${esc(m?.name || '')}</div><div class="sub">${esc(st.user.email)}</div>
     <div class="sub">${isSitter() ? esc(m?.kind || 'Babysitter') : ROLE[st.profile.role]} · ${esc(st.biz.name)}</div></div></div>`;
   if (isSitter()) h += '<h3>My families</h3>' + (st.families.length ? '<div class="list">' + st.families.map(f => `<div class="row">${avatar(f.name, 34)}<div class="grow name">${esc(f.name)}</div><div class="right">${money(rateFor(m.id, f.id))}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>');
+  if (isWatcher()) h += `<p class="muted" style="margin:10px 6px">Parent of ${esc((st.profile.watchIds || []).map(sitterName).join(', ') || 'no one yet')}. You can see their hours and payments, but can't change anything.</p>`;
   if (isParent() && st.families[0]) { const f = st.families[0]; h += `<h3>${esc(f.name)} · sitters</h3>` + (Object.keys(f.sitters || {}).length ? '<div class="list">' + Object.entries(f.sitters).map(([, s]) => `<div class="row">${avatar(s.name, 34)}<div class="grow name">${esc(s.name)}</div><div class="right">${money(s.rate)}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>'); }
   return h + pushCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
@@ -677,7 +711,7 @@ function viewSettings() {   // admin
   <p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
-const VIEWS = { overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
+const VIEWS = { watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
 let lastTabsSig = '';
 function render() {
   let html, title = 'Little Hours', tabs = [];
@@ -851,11 +885,12 @@ function memberSheet(id, role, presetFid) {
   const m = id ? member(id) : null; role = m?.role ?? role;
   const owner = m && m.uid === st.biz.ownerUid;
   const fams = [...st.families].sort(byName);
-  const title = m ? esc(m.name) : { sitter:'Add a sitter or nanny 💜', payer:'Add a parent 👪', admin:'Add an admin ⭐' }[role];
+  const title = m ? esc(m.name) : { sitter:'Add a sitter or nanny 💜', payer:'Add a parent 👪', watcher:"Add a sitter's parent 👀", admin:'Add an admin ⭐' }[role];
+  const allSitters = st.members.filter(x => x.role === 'sitter' && x.active).sort(byName);
   openSheet(`<h2>${title}</h2>
     <label>Name<input name="name" required maxlength="60" autocomplete="off" value="${esc(m?.name)}"></label>
     ${owner ? '' : `<label>Email <span style="font-weight:500">${m?.uid ? '(signed in with)' : '(they sign up with this, and get connected automatically)'}</span><input type="email" name="email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com" value="${esc(m?.joinedEmail || m?.email)}" ${m?.uid ? 'readonly' : ''}></label>`}
-    ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
+    ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'watcher', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
     <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}>
       <label>Type<select name="kind">${KINDS.map(k => `<option ${k === (m?.kind || 'Babysitter') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       <label>Usual hourly pay<input type="number" name="rate" min="0" step="0.01" inputmode="decimal" value="${m ? m.rate : ''}" placeholder="0.00"></label>
@@ -867,6 +902,11 @@ function memberSheet(id, role, presetFid) {
       <label>Family<select name="fid">${fams.map(f => `<option value="${f.id}" ${(m?.familyId ?? presetFid) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="new" ${fams.length ? '' : 'selected'}>+ New family…</option></select></label>
       <label data-newfam ${fams.length ? 'hidden' : ''}>New family name<input name="newFam" maxlength="60" placeholder="e.g. The Smiths"></label>
       <p class="hint">Parents see and pay only their own family's sitter hours.</p>
+    </div>
+    <div data-for="watcher" ${role === 'watcher' ? '' : 'hidden'}>
+      ${allSitters.length ? `<label style="margin-bottom:4px">Parent of</label>` + allSitters.map(s => `<label class="check" style="margin-top:6px"><input type="checkbox" name="watch_${s.id}" ${m?.watchIds?.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('')
+        : '<p class="hint">Add the sitter first.</p>'}
+      <p class="hint">For a sitter's mom, dad or guardian. They can see these sitters' hours and payments (but can't change anything), and get notified when hours are added or a week is paid.</p>
     </div>
     <div data-for="admin" ${role === 'admin' ? '' : 'hidden'}><p class="hint">Admins can see everything, set up families, and assign sitters.</p></div>
     ${m && !owner ? `<p class="hint">${m.uid ? (m.active ? 'Joined ✓' : 'Removed') : `Not joined yet. Invite code: <b>${esc(m.invite)}</b>`}</p>
@@ -886,6 +926,8 @@ function memberSheet(id, role, presetFid) {
           fid = store.newId(); ops.push({ op:'set', path:`${B()}/families/${fid}`, data: { name: fn, sitters: {}, sitterIds: [], createdAt: Date.now() } });
         } else fid = fd.fid;
       }
+      const watchIds = r === 'watcher' ? allSitters.filter(s => fd['watch_' + s.id]).map(s => s.id) : null;
+      if (r === 'watcher' && !watchIds.length) { alert('Tick the sitter (or sitters) they are the parent of.'); return false; }
       const rate = r === 'sitter' ? round2(Math.max(0, num(fd.rate))) : (m?.rate || 0);
       const kind = r === 'sitter' ? (KINDS.includes(fd.kind) ? fd.kind : 'Babysitter') : null;
       for (const f of st.families) {   // keep sitter ↔ family assignments in sync
@@ -897,21 +939,21 @@ function memberSheet(id, role, presetFid) {
         ops.push({ op:'update', path:`${B()}/families/${f.id}`, data: { sitters: map, sitterIds: Object.keys(map) } });
       }
       if (m) {
-        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email } });
-        if (m.uid && (r !== m.role || fid !== (m.familyId ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid } });
-        if (!m.uid && m.invite) ops.push(...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email }, m.invite, m.email));
+        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds } });
+        if (m.uid && (r !== m.role || fid !== (m.familyId ?? null) || JSON.stringify(watchIds) !== JSON.stringify(m.watchIds ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid, watchIds } });
+        if (!m.uid && m.invite) ops.push(...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, m.invite, m.email));
         await store.commit(ops); toast('Saved'); return;
       }
       const code = inviteCode();
-      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, createdAt: Date.now() } },
-               ...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email }, code));
+      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, createdAt: Date.now() } },
+               ...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, code));
       await store.commit(ops);
       return () => inviteSheet({ id: mid, name, role: r, kind, email, invite: code });
     },
     async reinvite() {
       if (m.uid && !confirm(`This signs ${m.name} out. They'll need the new code to get back in. Continue?`)) return false;
       const code = inviteCode(), ops = [
-        ...inviteOps({ id: m.id, name: m.name, role: m.role, kind: m.kind, familyId: m.familyId ?? null, email: m.email || m.joinedEmail || null }, code),
+        ...inviteOps({ id: m.id, name: m.name, role: m.role, kind: m.kind, familyId: m.familyId ?? null, watchIds: m.watchIds ?? null, email: m.email || m.joinedEmail || null }, code),
         { op:'update', path:`${B()}/members/${m.id}`, data: { invite: code, uid: null, active: true, joinedEmail: null, email: m.email || m.joinedEmail || null } }];
       if (m.invite) ops.push({ op:'delete', path:`invites/${m.invite}` });
       if (m.uid) ops.push({ op:'delete', path:`users/${m.uid}` });
@@ -930,7 +972,7 @@ function memberSheet(id, role, presetFid) {
 }
 // One invite = invites/{code}; with an email it also gets invitesByEmail/{email} so signing up with that email finds it.
 function inviteOps(p, code, oldEmail) {
-  const base = { bizId: st.profile.bizId, memberId: p.id, role: p.role, name: p.name, kind: p.kind ?? null, bizName: st.biz.name, familyId: p.familyId ?? null, email: p.email || null };
+  const base = { bizId: st.profile.bizId, memberId: p.id, role: p.role, name: p.name, kind: p.kind ?? null, bizName: st.biz.name, familyId: p.familyId ?? null, watchIds: p.watchIds ?? null, email: p.email || null };
   const ops = [{ op:'set', path:`invites/${code}`, data: base }];
   if (oldEmail && oldEmail !== p.email) ops.push({ op:'delete', path:`invitesByEmail/${oldEmail}` });
   if (p.email) ops.push({ op:'set', path:`invitesByEmail/${p.email}`, data: { ...base, code } });
@@ -969,7 +1011,7 @@ async function joinWith(code, inv) {
   if (inv.email && inv.email !== mine) throw new Error(`This invite is for ${inv.email}. Sign out and create an account with that email, or ask your admin to change it.`);
   const ops = [
     { op:'update', path:`businesses/${inv.bizId}/members/${inv.memberId}`, data: { uid: st.user.uid, joinedEmail: mine } },
-    { op:'set', path:`users/${st.user.uid}`, data: { bizId: inv.bizId, memberId: inv.memberId, role: inv.role, familyId: inv.familyId ?? null, invite: code, email: mine } }];
+    { op:'set', path:`users/${st.user.uid}`, data: { bizId: inv.bizId, memberId: inv.memberId, role: inv.role, familyId: inv.familyId ?? null, watchIds: inv.watchIds ?? null, invite: code, email: mine } }];
   if (inv.email) ops.push({ op:'delete', path:`invitesByEmail/${inv.email}` });
   try { await store.commit(ops); }
   catch (e) {

@@ -3,6 +3,7 @@ rules_version = '2';
 // Paste into Firebase console -> Firestore Database -> Rules -> Publish.
 //  - Admins see and manage everything in their group.
 //  - Parents (role "payer") see only their own family's sitter hours, and can mark them paid.
+//  - Sitters' parents (role "watcher") can only look at the hours and payments of their own sitter(s).
 //  - Sitters see only their own hours and payments, can't change their pay rate,
 //    can't edit a week once it's paid (unless they sent it back), and can only
 //    accept or send back a payment.
@@ -16,6 +17,8 @@ service cloud.firestore {
     function isAdmin(b) { return inBiz(b) && me().role == 'admin'; }
     function isParentOf(b, f) { return inBiz(b) && me().role == 'payer' && me().familyId == f; }
     function isSitter(b, mid) { return inBiz(b) && me().role == 'sitter' && me().memberId == mid; }
+    // A sitter's parent / guardian: read-only access to the sitters listed in watchIds.
+    function isWatcherOf(b, mid) { return inBiz(b) && me().role == 'watcher' && mid in me().get('watchIds', []); }
     function bizPath(b) { return /databases/$(database)/documents/businesses/$(b); }
     function newBizByMe(b) { return !exists(bizPath(b)) && getAfter(bizPath(b)).data.ownerUid == request.auth.uid; }
     function invite(code) { return get(/databases/$(database)/documents/invites/$(code)).data; }
@@ -36,6 +39,7 @@ service cloud.firestore {
             && invite(request.resource.data.invite).memberId == request.resource.data.memberId
             && invite(request.resource.data.invite).role == request.resource.data.role
             && invite(request.resource.data.invite).familyId == request.resource.data.familyId
+            && invite(request.resource.data.invite).get('watchIds', null) == request.resource.data.get('watchIds', null)
             && (invite(request.resource.data.invite).get('email', null) == null || invite(request.resource.data.invite).email == myEmail())
             && memberAfter(request.resource.data.bizId, request.resource.data.memberId).uid == uid));
       allow update: if isAdmin(resource.data.bizId) && request.resource.data.bizId == resource.data.bizId
@@ -68,7 +72,7 @@ service cloud.firestore {
       allow update: if isAdmin(b) && request.resource.data.ownerUid == resource.data.ownerUid;
 
       match /members/{m} {
-        allow read: if isAdmin(b) || (inBiz(b) && resource.data.uid == request.auth.uid);
+        allow read: if isAdmin(b) || (inBiz(b) && resource.data.uid == request.auth.uid) || isWatcherOf(b, m);
         allow create: if isAdmin(b) || newBizByMe(b);
         allow update: if isAdmin(b) || (
           resource.data.uid == null && request.resource.data.uid == request.auth.uid
@@ -79,12 +83,13 @@ service cloud.firestore {
 
       match /families/{f} {
         allow read: if isAdmin(b) || isParentOf(b, f)
-          || (inBiz(b) && me().role == 'sitter' && me().memberId in resource.data.sitterIds);
+          || (inBiz(b) && me().role == 'sitter' && me().memberId in resource.data.sitterIds)
+          || (inBiz(b) && me().role == 'watcher' && resource.data.sitterIds.hasAny(me().get('watchIds', [])));
         allow write: if isAdmin(b);
       }
 
       match /entries/{e} {
-        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId);
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId);
         allow create: if validEntry(request.resource.data) && (isAdmin(b) || (
           isSitter(b, request.resource.data.memberId) && notLocked(b, request.resource.data)
           && fam(b, request.resource.data.familyId).sitters[request.resource.data.memberId].rate == request.resource.data.rate));
@@ -97,7 +102,7 @@ service cloud.firestore {
       }
 
       match /weeks/{w} {
-        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId);
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId);
         allow create: if isAdmin(b) || (isParentOf(b, request.resource.data.familyId) && request.resource.data.status == 'paid'
           && w == request.resource.data.memberId + '_' + request.resource.data.familyId + '_' + request.resource.data.weekKey);
         allow update: if isAdmin(b)
