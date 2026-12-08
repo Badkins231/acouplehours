@@ -140,41 +140,57 @@ async function handleNotify(env, body) {
   const B = `businesses/${me.bizId}`;
   const path = String(body.path || '');
   if (!path.startsWith(B + '/entries/') && !path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
-  const doc = await fsGet(env, path);
-  if (!doc) return [404, { error: 'not found' }];
+  // "unpaid" is sent after the week was deleted, so its details come from the week id: memberId_familyId_weekKey.
+  let doc;
+  if (body.kind === 'unpaid') {
+    if (!path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
+    if (await fsGet(env, path)) return [409, { error: 'still paid' }];
+    const [memberId, familyId, weekKey] = path.split('/').pop().split('_');
+    doc = { memberId, familyId, weekKey };
+  } else {
+    doc = await fsGet(env, path);
+    if (!doc) return [404, { error: 'not found' }];
+  }
   const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
   const fam = await fsGet(env, `${B}/families/${doc.familyId}`);
+  if (fam?.muted) return [200, { sent: 0, muted: true }];   // admin switched this family's notifications off
   const famName = fam?.name || 'Your family';
   const sitter = members.find(m => m.id === doc.memberId);
   const sitterName = sitter?.name || 'Your sitter';
-  const parents = members.filter(m => m.role === 'payer' && m.familyId === doc.familyId);
-  const admins = members.filter(m => m.role === 'admin');
+  const fid = doc.familyId, week = fmtDay(doc.weekKey);
+  const parents = members.filter(m => m.role === 'payer' && m.familyId === fid);
+  // Admins get every family unless an admin picked only some (follow list).
+  const admins = members.filter(m => m.role === 'admin' && (!m.follow || !m.follow.length || m.follow.includes(fid)));
   const watchers = members.filter(m => m.role === 'watcher' && (m.watchIds || []).includes(doc.memberId));   // the sitter's own parents
-  let extra = [];   // [people, message] for anyone who gets a differently worded message
-  const isAdmin = me.role === 'admin', isTheSitter = me.role === 'sitter' && me.memberId === doc.memberId, isTheParent = me.role === 'payer' && me.familyId === doc.familyId;
-  const others = list => list.filter(m => m.uid && m.uid !== uid);
-  let to = [], msg;
+  const followers = members.filter(m => m.role !== 'admin' && (m.follow || []).includes(fid));             // others following this family: no pay amounts
+  const isAdmin = me.role === 'admin', isTheSitter = me.role === 'sitter' && me.memberId === doc.memberId, isTheParent = me.role === 'payer' && me.familyId === fid;
+  const m = (title, text) => ({ title, body: text, url: APP_URL });
+  let jobs;   // [[people, message], ...]; the first list a person appears in decides their wording
 
   if (body.kind === 'hours' && path.includes('/entries/')) {
     if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
     const h = hoursOf(doc);
-    msg = { title: `${sitterName} added hours 🕒`, body: `${fmtH(h)} on ${fmtDay(doc.date)} · ${money(h * doc.rate)}${doc.note ? ' · ' + doc.note : ''}`, url: APP_URL };
-    to = others([...parents, ...admins, ...watchers]);
+    jobs = [[[...parents, ...admins, ...watchers], m(`${sitterName} added hours 🕒`, `${fmtH(h)} on ${fmtDay(doc.date)} · ${money(h * doc.rate)}${doc.note ? ' · ' + doc.note : ''}`)],
+            [followers, m(`${sitterName} added hours at ${famName} 🕒`, `${fmtH(h)} on ${fmtDay(doc.date)}`)]];
   } else if (body.kind === 'paid' && path.includes('/weeks/')) {
     if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
-    msg = { title: `${famName} paid you 💸`, body: `${money(doc.amount)} for the week of ${fmtDay(doc.weekKey)}. Tap to confirm or send back.`, url: APP_URL };
-    to = others([sitter].filter(Boolean));
-    extra = [[others(watchers), { title: `${famName} paid ${sitterName} 💸`, body: `${money(doc.amount)} for the week of ${fmtDay(doc.weekKey)}.`, url: APP_URL }]];
+    jobs = [[[sitter].filter(Boolean), m(`${famName} paid you 💸`, `${money(doc.amount)} for the week of ${week}. Tap to confirm or send back.`)],
+            [watchers, m(`${famName} paid ${sitterName} 💸`, `${money(doc.amount)} for the week of ${week}.`)],
+            [followers, m(`${famName} paid ${sitterName} 💸`, `Week of ${week}.`)]];
+  } else if (body.kind === 'unpaid') {
+    if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
+    jobs = [[[sitter].filter(Boolean), m(`${famName} undid a payment ↩️`, `Week of ${week} is back to not paid.`)],
+            [[...watchers, ...followers], m(`${famName} undid ${sitterName}'s payment ↩️`, `Week of ${week} is back to not paid.`)]];
   } else if (body.kind === 'reply' && path.includes('/weeks/')) {
     if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
-    msg = doc.status === 'disputed'
-      ? { title: `${sitterName} sent a payment back ↩️`, body: `Week of ${fmtDay(doc.weekKey)}: "${doc.comment || ''}"`, url: APP_URL }
-      : { title: `${sitterName} confirmed payment ✅`, body: `${money(doc.amount)} for the week of ${fmtDay(doc.weekKey)}.`, url: APP_URL };
-    to = others([...parents, ...admins]);
+    const disputed = doc.status === 'disputed';
+    jobs = [[[...parents, ...admins], disputed ? m(`${sitterName} sent a payment back ↩️`, `Week of ${week}: "${doc.comment || ''}"`) : m(`${sitterName} confirmed payment ✅`, `${money(doc.amount)} for the week of ${week}.`)],
+            [[...watchers, ...followers], disputed ? m(`${sitterName} sent back a payment from ${famName} ↩️`, `Week of ${week}.`) : m(`${sitterName} confirmed payment from ${famName} ✅`, `Week of ${week}.`)]];
   } else return [400, { error: 'unknown kind' }];
 
-  const jobs = [[to, msg], ...extra], done = new Set(), work = [];
-  for (const [people, m] of jobs) for (const p of people) if (!done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, m)); }
+  // Skip the sender, anyone not signed up yet, and anyone an admin switched notifications off for.
+  const done = new Set([uid]), work = [];
+  for (const [people, msg] of jobs) for (const p of people) if (p.uid && !p.notifyOff && !done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, msg)); }
   const counts = await Promise.all(work);
   return [200, { sent: counts.reduce((a, b) => a + b, 0) }];
 }
@@ -189,7 +205,7 @@ async function weeklyReminder(env) {
     catch { continue; }
     const lastDay = ((b.weekStart ?? 1) + 6) % 7;
     if (DAYS.indexOf(parts.weekday) !== lastDay || +parts.hour !== REMINDER_HOUR) continue;
-    const sitters = (await fsList(env, `businesses/${b.id}/members`)).filter(m => m.role === 'sitter' && m.active !== false && m.uid);
+    const sitters = (await fsList(env, `businesses/${b.id}/members`)).filter(m => m.role === 'sitter' && m.active !== false && m.uid && !m.notifyOff);
     await Promise.all(sitters.map(s => pushToUid(env, s.uid, { title: 'Week wrap-up 🗓️', body: `Hi ${s.name.split(' ')[0]}! Add any hours you haven't logged yet so ${b.name} can pay you.`, url: APP_URL })));
   }
 }

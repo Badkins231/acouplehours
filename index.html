@@ -636,7 +636,7 @@ function viewFamilies() {
   return h + '<div class="list">' + fams.map(f => {
     const parents = st.members.filter(m => m.role === 'payer' && m.active && m.familyId === f.id);
     const sitters = Object.keys(f.sitters || {}).map(sitterName);
-    return `<button class="row" data-act="editFamily" data-id="${f.id}">${avatar(f.name)}<div class="grow"><div class="name">${esc(f.name)}</div>
+    return `<button class="row" data-act="editFamily" data-id="${f.id}">${avatar(f.name)}<div class="grow"><div class="name">${esc(f.name)}${f.muted ? ' 🔕' : ''}</div>
       <div class="sub">${sitters.length ? '💜 ' + esc(sitters.join(', ')) : 'No sitters assigned'}</div>
       <div class="sub">${parents.length ? '👪 ' + esc(parents.map(p => p.name).join(', ')) : 'No parents yet'}</div></div><span class="chev">›</span></button>`;
   }).join('') + '</div>';
@@ -647,7 +647,7 @@ function viewPeople() {
   const row = m => {
     const extra = m.role === 'sitter' ? `${m.kind || 'Babysitter'} · ${money(m.rate)}/hr · ${st.families.filter(f => f.sitters?.[m.id]).map(f => f.name).join(', ') || 'no family yet'}`
       : m.role === 'payer' ? famName(m.familyId) : m.role === 'watcher' ? 'Parent of ' + ((m.watchIds || []).map(sitterName).join(', ') || 'no one yet') : 'Admin';
-    return `<button class="row" data-act="editMember" data-id="${m.id}">${avatar(m.name)}<div class="grow"><div class="name">${esc(m.name)}${m.uid === st.biz.ownerUid ? ' <span class="badge">Owner</span>' : ''}</div>
+    return `<button class="row" data-act="editMember" data-id="${m.id}">${avatar(m.name)}<div class="grow"><div class="name">${esc(m.name)}${m.notifyOff ? ' 🔕' : ''}${m.uid === st.biz.ownerUid ? ' <span class="badge">Owner</span>' : ''}</div>
       <div class="sub">${esc(extra)}</div>${m.joinedEmail || m.email ? `<div class="sub">✉️ ${esc(m.joinedEmail || m.email)}</div>` : ''}</div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
   };
   const sect = (t, a) => a.length ? `<h3>${t}</h3><div class="list">${a.map(row).join('')}</div>` : '';
@@ -870,6 +870,7 @@ function familySheet(id) {
     ${free.length ? `<div class="two" style="grid-template-columns:2fr 1fr"><label>Assign a sitter<select name="add"><option value="">Choose…</option>${free.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>
       <label>$/hr<input type="number" name="addRate" min="0" step="0.01" inputmode="decimal"></label></div>`
       : sitters.length ? '' : '<p class="hint">Add sitters in the People tab first.</p>'}
+    <label class="check" style="margin-top:14px"><input type="checkbox" name="notify" ${f?.muted ? '' : 'checked'}> 🔔 Send notifications about this family</label>
     ${f ? `<h3 style="margin-left:0">Parents</h3><p class="hint" style="margin-top:0">${parents.length ? esc(parents.map(p => p.name + (p.uid ? ' ✓' : ` (code ${p.invite})`)).join(', ')) : 'None yet.'} Every parent in a family sees the same hours and can mark weeks paid.</p>
       <button type="button" class="btn pink small" data-act="addParentTo" data-id="${f.id}">+ Add a parent</button>` : ''}
     ${sheetActions({ del: f && !hasHours ? 'Delete' : '' })}`, {
@@ -878,7 +879,7 @@ function familySheet(id) {
       const map = {};
       for (const [mid, s] of Object.entries(cur)) if (!fd['rm_' + mid]) map[mid] = { name: sitterName(mid), kind: kindOf(mid), rate: round2(num(fd['rate_' + mid], s.rate)) };
       if (fd.add) map[fd.add] = { name: sitterName(fd.add), kind: kindOf(fd.add), rate: round2(num(fd.addRate, member(fd.add)?.rate ?? 0)) };
-      const data = { name, sitters: map, sitterIds: Object.keys(map) };
+      const data = { name, sitters: map, sitterIds: Object.keys(map), muted: !fd.notify };
       const fid = f?.id ?? store.newId();
       await store.commit([f ? { op:'update', path:`${B()}/families/${fid}`, data } : { op:'set', path:`${B()}/families/${fid}`, data: { ...data, createdAt: Date.now() } }]);
       toast(f ? 'Saved' : `${name} added 🏡`);
@@ -919,6 +920,13 @@ function memberSheet(id, role, presetFid) {
       <p class="hint">For a sitter's mom, dad or guardian. They can see these sitters' hours and payments (but can't change anything), and get notified when hours are added or a week is paid.</p>
     </div>
     <div data-for="admin" ${role === 'admin' ? '' : 'hidden'}><p class="hint">Admins can see everything, set up families, and assign sitters.</p></div>
+    <h3 style="margin-left:0">🔔 Notifications</h3>
+    <label class="check"><input type="checkbox" name="notify" ${m?.notifyOff ? '' : 'checked'}> Send notifications to this person</label>
+    ${fams.length ? `<label style="margin:10px 0 4px">Get updates for these families</label>` + fams.map(f => `<label class="check" style="margin-top:6px"><input type="checkbox" name="follow_${f.id}" ${(m?.follow || []).includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') : ''}
+    <p class="hint" data-for="admin" ${role === 'admin' ? '' : 'hidden'}>Leave all families unticked to get updates for every family.</p>
+    <p class="hint" data-for="sitter" ${role === "sitter" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
+    <p class="hint" data-for="payer" ${role === "payer" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
+    <p class="hint" data-for="watcher" ${role === "watcher" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
     ${m && !owner ? `<p class="hint">${m.uid ? (m.active ? 'Joined ✓' : 'Removed') : `Not joined yet. Invite code: <b>${esc(m.invite)}</b>`}</p>
       <div class="btnrow">${!m.uid ? `<button type="button" class="btn soft small" data-act="shareInvite" data-id="${m.id}">Send invite</button>` : ''}${!m.uid && m.email ? `<button type="button" class="btn soft small" data-act="emailInvite" data-id="${m.id}">Email invite</button>` : ''}
       <button class="btn small" value="reinvite" formnovalidate>New invite code</button></div>` : ''}
@@ -938,6 +946,7 @@ function memberSheet(id, role, presetFid) {
       }
       const watchIds = r === 'watcher' ? allSitters.filter(s => fd['watch_' + s.id]).map(s => s.id) : null;
       if (r === 'watcher' && !watchIds.length) { alert('Tick the sitter (or sitters) they are the parent of.'); return false; }
+      const follow = fams.filter(f => fd['follow_' + f.id]).map(f => f.id), notifyOff = !fd.notify;
       const rate = r === 'sitter' ? round2(Math.max(0, num(fd.rate))) : (m?.rate || 0);
       const kind = r === 'sitter' ? (KINDS.includes(fd.kind) ? fd.kind : 'Babysitter') : null;
       for (const f of st.families) {   // keep sitter ↔ family assignments in sync
@@ -949,13 +958,13 @@ function memberSheet(id, role, presetFid) {
         ops.push({ op:'update', path:`${B()}/families/${f.id}`, data: { sitters: map, sitterIds: Object.keys(map) } });
       }
       if (m) {
-        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds } });
+        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds, follow, notifyOff } });
         if (m.uid && (r !== m.role || fid !== (m.familyId ?? null) || JSON.stringify(watchIds) !== JSON.stringify(m.watchIds ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid, watchIds } });
         if (!m.uid && m.invite) ops.push(...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, m.invite, m.email));
         await store.commit(ops); toast('Saved'); return;
       }
       const code = inviteCode();
-      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, createdAt: Date.now() } },
+      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, follow, notifyOff, createdAt: Date.now() } },
                ...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, code));
       await store.commit(ops);
       return () => inviteSheet({ id: mid, name, role: r, kind, email, invite: code });
@@ -1072,7 +1081,8 @@ const ACT = {
   markPaid(_, el) { paySheet(el.dataset.mid, el.dataset.fid); },
   async undoPaid(_, el) {
     if (!confirm('Undo this payment? The week goes back to Not paid.')) return;
-    try { await store.commit([{ op:'delete', path: weekPath(el.dataset.mid, el.dataset.fid, dIn(curWk)) }]); } catch (e) { onErr(e); }
+    const path = weekPath(el.dataset.mid, el.dataset.fid, dIn(curWk));
+    try { await store.commit([{ op:'delete', path }]); notify('unpaid', path); } catch (e) { onErr(e); }
   },
   async accept(_, el) {
     const mid = st.profile.memberId, fid = el.dataset.fid, key = dIn(curWk), s = pairSummary(mid, fid, key);
