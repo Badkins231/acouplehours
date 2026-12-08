@@ -203,6 +203,8 @@ const friendly = e => AUTH_ERR[e?.code] || e?.message || String(e);
 const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const CURRENCIES = ['USD','CAD','EUR','GBP','AUD','NZD','MXN','INR','PHP','ZAR','JPY'];
 const ROLE = { admin:'Admin', payer:'Parent', sitter:'Sitter' };
+const normEmail = e => (e || '').trim().toLowerCase();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /* ---------- data stores ---------- */
 async function firebaseStore(cfg) {
@@ -314,6 +316,7 @@ const onErr = e => { console.error(e); toast(friendly(e)); };
 
 function startSession(u) {
   userUnsub?.(); userUnsub = null; bizUnsubs.forEach(f => f()); bizUnsubs = [];
+  st.emailInv = undefined;
   Object.assign(st, { user: u, profile: u ? undefined : null, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: null, detail: null });
   if (u) userUnsub = store.watchDoc(`users/${u.uid}`, p => {
     const changed = JSON.stringify(p) !== JSON.stringify(st.profile);
@@ -447,8 +450,20 @@ function viewAuth() {
     </form></div>`;
 }
 
+function checkEmailInvite() {
+  if (st.emailInv !== undefined || st.checkingEmail) return;
+  st.checkingEmail = true;
+  store.get(`invitesByEmail/${normEmail(st.user.email)}`).then(d => { st.emailInv = d; }, () => { st.emailInv = null; })
+    .finally(() => { st.checkingEmail = false; render(); });
+}
 function viewSetup() {
+  checkEmailInvite();
+  const inv = st.emailInv;
   return `<p class="muted">Signed in as ${esc(st.user.email)} · <button class="link" data-act="signOut">Sign out</button></p>${demoNote()}
+  ${inv ? `<div class="card hero"><div class="name" style="font-size:20px">🎉 You're invited!</div>
+    <p style="margin:6px 0 0">${esc(inv.bizName)} added you as <b>${esc(inv.name)}</b> (${esc(inv.role === 'sitter' ? (inv.kind || 'Babysitter') : ROLE[inv.role])}).</p>
+    <button class="btn white block" data-act="joinEmail" style="margin-bottom:0">Join now</button></div>`
+    : st.emailInv === undefined ? '<p class="muted center">Looking for your invite…</p>' : ''}
   <form class="form card" data-form="join"><h2>🎟️ I have an invite code</h2><p class="muted" style="margin:0">Sitters, nannies and parents: enter the code your admin sent you.</p>
     <label>Invite code<input name="code" autocapitalize="characters" autocomplete="off" maxlength="10" placeholder="e.g. K7P2QX" style="text-transform:uppercase;letter-spacing:.1em;font-weight:800"></label>
     <p class="formmsg" role="alert"></p>
@@ -537,7 +552,7 @@ function viewPeople() {
     const extra = m.role === 'sitter' ? `${m.kind || 'Babysitter'} · ${money(m.rate)}/hr · ${st.families.filter(f => f.sitters?.[m.id]).map(f => f.name).join(', ') || 'no family yet'}`
       : m.role === 'payer' ? famName(m.familyId) : 'Admin';
     return `<button class="row" data-act="editMember" data-id="${m.id}">${avatar(m.name)}<div class="grow"><div class="name">${esc(m.name)}${m.uid === st.biz.ownerUid ? ' <span class="badge">Owner</span>' : ''}</div>
-      <div class="sub">${esc(extra)}</div></div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
+      <div class="sub">${esc(extra)}</div>${m.joinedEmail || m.email ? `<div class="sub">✉️ ${esc(m.joinedEmail || m.email)}</div>` : ''}</div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
   };
   const sect = (t, a) => a.length ? `<h3>${t}</h3><div class="list">${a.map(row).join('')}</div>` : '';
   return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button><button class="btn soft" data-act="addMember" data-role="admin">+ Admin</button></div>`
@@ -763,6 +778,7 @@ function memberSheet(id, role) {
   const title = m ? esc(m.name) : { sitter:'Add a sitter or nanny 💜', payer:'Add a parent 👪', admin:'Add an admin ⭐' }[role];
   openSheet(`<h2>${title}</h2>
     <label>Name<input name="name" required maxlength="60" autocomplete="off" value="${esc(m?.name)}"></label>
+    ${owner ? '' : `<label>Email <span style="font-weight:500">${m?.uid ? '(signed in with)' : '(they sign up with this, and get connected automatically)'}</span><input type="email" name="email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com" value="${esc(m?.joinedEmail || m?.email)}" ${m?.uid ? 'readonly' : ''}></label>`}
     ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
     <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}>
       <label>Type<select name="kind">${KINDS.map(k => `<option ${k === (m?.kind || 'Babysitter') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
@@ -778,12 +794,15 @@ function memberSheet(id, role) {
     </div>
     <div data-for="admin" ${role === 'admin' ? '' : 'hidden'}><p class="hint">Admins can see everything, set up families, and assign sitters.</p></div>
     ${m && !owner ? `<p class="hint">${m.uid ? (m.active ? 'Joined ✓' : 'Removed') : `Not joined yet. Invite code: <b>${esc(m.invite)}</b>`}</p>
-      <div class="btnrow">${!m.uid ? `<button type="button" class="btn soft small" data-act="shareInvite" data-id="${m.id}">Send invite</button>` : ''}
+      <div class="btnrow">${!m.uid ? `<button type="button" class="btn soft small" data-act="shareInvite" data-id="${m.id}">Send invite</button>` : ''}${!m.uid && m.email ? `<button type="button" class="btn soft small" data-act="emailInvite" data-id="${m.id}">Email invite</button>` : ''}
       <button class="btn small" value="reinvite" formnovalidate>New invite code</button></div>` : ''}
     ${sheetActions({ del: m && !owner && m.active ? 'Remove' : '', save: m ? 'Save' : 'Save & get code' })}`, {
     async save(fd) {
       const name = fd.name.trim(); if (!name) { alert('Type a name.'); return false; }
       const r = fd.role || role, mid = m?.id ?? store.newId(), ops = [];
+      const email = m?.uid ? (m.email ?? null) : (normEmail(fd.email) || null);
+      if (email && !EMAIL_RE.test(email)) { alert("That email address doesn't look right."); return false; }
+      if (email && email !== m?.email && st.members.some(x => x.id !== mid && x.active && (x.email === email || x.joinedEmail === email))) { alert('Someone else already has that email.'); return false; }
       let fid = null;
       if (r === 'payer') {
         if (fd.fid === 'new' || !fd.fid) {
@@ -802,51 +821,86 @@ function memberSheet(id, role) {
         ops.push({ op:'update', path:`${B()}/families/${f.id}`, data: { sitters: map, sitterIds: Object.keys(map) } });
       }
       if (m) {
-        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid } });
+        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email } });
         if (m.uid && (r !== m.role || fid !== (m.familyId ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid } });
-        if (!m.uid && m.invite) ops.push({ op:'set', path:`invites/${m.invite}`, data: { bizId: st.profile.bizId, memberId: mid, role: r, name, bizName: st.biz.name, familyId: fid } });
+        if (!m.uid && m.invite) ops.push(...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email }, m.invite, m.email));
         await store.commit(ops); toast('Saved'); return;
       }
       const code = inviteCode();
-      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, uid: null, active: true, invite: code, familyId: fid, createdAt: Date.now() } },
-               { op:'set', path:`invites/${code}`, data: { bizId: st.profile.bizId, memberId: mid, role: r, name, bizName: st.biz.name, familyId: fid } });
+      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, createdAt: Date.now() } },
+               ...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email }, code));
       await store.commit(ops);
-      return () => inviteSheet({ id: mid, name, role: r, kind, invite: code });
+      return () => inviteSheet({ id: mid, name, role: r, kind, email, invite: code });
     },
     async reinvite() {
       if (m.uid && !confirm(`This signs ${m.name} out. They'll need the new code to get back in. Continue?`)) return false;
       const code = inviteCode(), ops = [
-        { op:'set', path:`invites/${code}`, data: { bizId: st.profile.bizId, memberId: m.id, role: m.role, name: m.name, bizName: st.biz.name, familyId: m.familyId ?? null } },
-        { op:'update', path:`${B()}/members/${m.id}`, data: { invite: code, uid: null, active: true } }];
+        ...inviteOps({ id: m.id, name: m.name, role: m.role, kind: m.kind, familyId: m.familyId ?? null, email: m.email || m.joinedEmail || null }, code),
+        { op:'update', path:`${B()}/members/${m.id}`, data: { invite: code, uid: null, active: true, joinedEmail: null, email: m.email || m.joinedEmail || null } }];
       if (m.invite) ops.push({ op:'delete', path:`invites/${m.invite}` });
       if (m.uid) ops.push({ op:'delete', path:`users/${m.uid}` });
       await store.commit(ops);
-      return () => inviteSheet({ id: m.id, name: m.name, role: m.role, kind: m.kind, invite: code });
+      return () => inviteSheet({ id: m.id, name: m.name, role: m.role, kind: m.kind, email: m.email || m.joinedEmail || null, invite: code });
     },
     async delete() {
       if (!confirm(`Remove ${m.name}? They lose access. Their hours and history are kept.`)) return false;
       const ops = [{ op:'update', path:`${B()}/members/${m.id}`, data: { active: false } }];
       if (m.uid) ops.push({ op:'delete', path:`users/${m.uid}` });
       if (m.invite && !m.uid) ops.push({ op:'delete', path:`invites/${m.invite}` });
+      if (m.email && !m.uid) ops.push({ op:'delete', path:`invitesByEmail/${m.email}` });
       await store.commit(ops); toast(`${m.name} removed`);
     }
   }, 'member');
 }
+// One invite = invites/{code}; with an email it also gets invitesByEmail/{email} so signing up with that email finds it.
+function inviteOps(p, code, oldEmail) {
+  const base = { bizId: st.profile.bizId, memberId: p.id, role: p.role, name: p.name, kind: p.kind ?? null, bizName: st.biz.name, familyId: p.familyId ?? null, email: p.email || null };
+  const ops = [{ op:'set', path:`invites/${code}`, data: base }];
+  if (oldEmail && oldEmail !== p.email) ops.push({ op:'delete', path:`invitesByEmail/${oldEmail}` });
+  if (p.email) ops.push({ op:'set', path:`invitesByEmail/${p.email}`, data: { ...base, code } });
+  return ops;
+}
 let lastInvite = null;
 function inviteSheet(m) {
   lastInvite = m;
-  openSheet(`<h2>Invite ${esc(m.name)} 🎟️</h2><p class="muted" style="margin:0">Send them the app link and this code. They create an account, tap <b>I have an invite code</b>, and type it in.</p>
+  openSheet(`<h2>Invite ${esc(m.name)} 🎟️</h2><p class="muted" style="margin:0">${m.email
+      ? `Send them the app link. When they create an account with <b>${esc(m.email)}</b> they're connected automatically. The code is a backup.`
+      : 'Send them the app link and this code. They create an account, tap <b>I have an invite code</b>, and type it in.'}</p>
     <div class="code">${esc(m.invite)}</div><button type="button" class="btn primary block" data-act="shareInvite" data-id="${m.id}">Text / share invite</button>
+    ${m.email ? `<button type="button" class="btn soft block" data-act="emailInvite" data-id="${m.id}">✉️ Email invite to ${esc(m.email)}</button>` : ''}
     <div class="actions"><button class="btn" value="cancel">Done</button></div>`, {});
+}
+function inviteText(m) {
+  const as = (m.role === 'sitter' ? (m.kind || 'Babysitter') : ROLE[m.role]).toLowerCase();
+  return `Hi ${m.name.split(' ')[0]}! You're invited to ${st.biz.name} on Little Hours as a ${as}.\n\n`
+    + `1. Open ${location.origin + location.pathname} in Safari, tap Share, then "Add to Home Screen"\n2. Open Little Hours and tap Create account`
+    + (m.email ? ` using ${m.email}. You'll be connected automatically.\n\n(If asked, your invite code is ${m.invite})` : `\n3. Tap "I have an invite code" and enter: ${m.invite}`);
+}
+function emailInvite(mid) {
+  const m = (lastInvite?.id === mid ? lastInvite : null) || member(mid); if (!m?.email) return;
+  location.href = `mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent(`You're invited to ${st.biz.name} on Little Hours`)}&body=${encodeURIComponent(inviteText(m))}`;
 }
 async function shareInvite(mid) {
   const m = (lastInvite?.id === mid ? lastInvite : null) || member(mid); if (!m) return;
-  const text = `Hi ${m.name.split(' ')[0]}! You're invited to ${st.biz.name} on Little Hours as a ${(m.role === 'sitter' ? (m.kind || 'Babysitter') : ROLE[m.role]).toLowerCase()}.\n1. Open ${location.origin + location.pathname}\n2. Create an account\n3. Tap "I have an invite code" and enter: ${m.invite}`;
+  const text = inviteText(m);
   if (navigator.share) { try { await navigator.share({ text }); } catch {} }
   else { try { await navigator.clipboard.writeText(text); toast('Invite copied. Paste it in a text!'); } catch { alert(text); } }
 }
 
 /* ---------- forms on screens ---------- */
+async function joinWith(code, inv) {
+  const mine = normEmail(st.user.email);
+  if (inv.email && inv.email !== mine) throw new Error(`This invite is for ${inv.email}. Sign out and create an account with that email, or ask your admin to change it.`);
+  const ops = [
+    { op:'update', path:`businesses/${inv.bizId}/members/${inv.memberId}`, data: { uid: st.user.uid, joinedEmail: mine } },
+    { op:'set', path:`users/${st.user.uid}`, data: { bizId: inv.bizId, memberId: inv.memberId, role: inv.role, familyId: inv.familyId ?? null, invite: code, email: mine } }];
+  if (inv.email) ops.push({ op:'delete', path:`invitesByEmail/${inv.email}` });
+  try { await store.commit(ops); }
+  catch (e) {
+    if (e.code === 'permission-denied') throw new Error('That invite was already used. Ask your admin for a new one.');
+    throw e;
+  }
+}
 const FORMS = {
   async auth(fd) {
     const email = (fd.email || '').trim();
@@ -860,14 +914,7 @@ const FORMS = {
     const inv = await store.get(`invites/${code}`);
     if (!inv) throw new Error("That code wasn't found. Check it, or ask your admin for a new one.");
     if (!confirm(`Join ${inv.bizName} as ${inv.name} (${ROLE[inv.role]})?`)) return;
-    try {
-      await store.commit([
-        { op:'update', path:`businesses/${inv.bizId}/members/${inv.memberId}`, data: { uid: st.user.uid } },
-        { op:'set', path:`users/${st.user.uid}`, data: { bizId: inv.bizId, memberId: inv.memberId, role: inv.role, familyId: inv.familyId ?? null, invite: code, email: st.user.email } }]);
-    } catch (e) {
-      if (e.code === 'permission-denied') throw new Error('That invite code was already used. Ask your admin for a new one.');
-      throw e;
-    }
+    await joinWith(code, inv);
   },
   async create(fd) {
     if (!fd.biz.trim() || !fd.name.trim()) throw new Error('Type a group name and your name.');
@@ -908,6 +955,8 @@ const ACT = {
     } catch (e) { onErr(e); }
   },
   dispute(_, el) { disputeSheet(el.dataset.fid); },
+  async joinEmail() { const inv = st.emailInv; if (!inv) return; try { await joinWith(inv.code, inv); } catch (e) { alert(friendly(e)); } },
+  emailInvite(id) { emailInvite(id); },
   addFamily() { familySheet(null); },
   editFamily(id) { familySheet(id); },
   addMember(_, el) { memberSheet(null, el.dataset.role); },

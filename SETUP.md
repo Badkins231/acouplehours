@@ -53,14 +53,15 @@ Example cast: **you = Admin**, one **Parent**, two **Sitters**. Each phone needs
 3. Under **✨ Set it up (admin)**: group name (e.g. "Sunny Sitters"), your name → **Create group**.
 4. Follow the **Getting started** checklist:
    - **Families → + Add a family**, e.g. "Smith Family".
-   - **People → + Sitter**: name, usual hourly pay, tick **Smith Family** → **Save & get code**.
-     A 6-letter **invite code** appears. Tap **Text / share invite** to text it to that sitter. Do the same for sitter #2.
-   - **People → + Parent**: name, family = Smith Family → **Save & get code** → text it to the parent.
+   - **People → + Sitter / Nanny**: name, **their email**, type (Babysitter, Nanny or Adult sitter), usual hourly pay,
+     tick **Smith Family** → **Save & get code**. Tap **✉️ Email invite** (or **Text / share invite**). Do the same for person #2.
+   - **People → + Parent**: name, **their email**, family = Smith Family → **Save & get code** → email or text the invite.
 
 **Phones 2, 3 and 4: Parent, Sitter A, Sitter B** (each on their own phone)
 1. Open the link you texted → Share → **Add to Home Screen** → open it.
 2. **Create account** with their own email + password.
-3. Tap **🎟️ I have an invite code**, type the 6 letters, then **Join**.
+3. If they used the email you entered, they see **🎉 You're invited! → Join now**. One tap and they're in.
+   (No email entered, or they used a different one? Tap **🎟️ I have an invite code** and type the 6 letters.)
 
 **Try the whole flow**
 1. **Sitter phone:** My Hours → **+ Add hours** → 4:00 PM to 7:00 PM (today is filled in, and the day can be changed).
@@ -81,6 +82,8 @@ Example cast: **you = Admin**, one **Parent**, two **Sitters**. Each phone needs
 | Accept or send back a payment | ❌ | ❌ | ✅ |
 
 ### Good to know
+- **Emails:** each person signs in with the email you entered for them. An invite with an email can only be used by that email.
+  To change it before they join, tap them in People and edit the email.
 - **Invite codes** work once. If someone loses theirs or gets a new phone, go to People → tap them → **New invite code**.
 - A sitter can work for **several families**. Tick each family on the sitter, and set a different hourly pay per family in **Families**.
 - **Changing pay** affects only hours added from then on.
