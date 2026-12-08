@@ -30,7 +30,7 @@ service cloud.firestore {
     // of hours and every step of a week's payment log can be added to but never changed or removed.
     function oldList(k) { return resource.data.get(k, []); }
     function newList(k) { return request.resource.data.get(k, []); }
-    function keepsList(k) { return newList(k).size() >= oldList(k).size() && newList(k)[0:oldList(k).size()] == oldList(k); }
+    function keepsList(k) { return newList(k).size() >= oldList(k).size() && (oldList(k).size() == 0 || newList(k)[0:oldList(k).size()] == oldList(k)); }
     function keepsEntryTrail() {
       return keepsList('history') && !resource.data.get('deleted', false)
         && request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null)
