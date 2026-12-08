@@ -57,7 +57,7 @@ svg.i{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .btn.pink{background:var(--pink-2);color:var(--pink)}
 .btn.danger{background:var(--danger-2);color:var(--danger)}
 .btn.white{background:#fff;color:var(--accent)}
-.btn.block{display:block;width:100%;margin:10px 0}
+.btn.block{display:block;width:100%;margin:10px 0;white-space:normal}
 .btn.small{min-height:36px;padding:6px 14px;font-size:14px}
 .btn:active{transform:scale(.97)}
 .btn:disabled{opacity:.5}
@@ -854,7 +854,8 @@ function practiceCard() {
   const n = st.entries.length + (st.deletedEntries || []).length, w = (st.allWeeks || []).length;
   return `<div class="card" style="border:2px dashed var(--sun)"><div class="name">🧪 Practice mode</div>
     <p class="sub" style="margin:4px 0 10px">Try everything with test hours and payments. Before inviting everyone, clear the test data, then go live. People, families, pay rates and payment details are kept. Once you're live, nothing can be cleared.</p>
-    <button class="btn soft block" data-act="clearTest" ${n + w ? '' : 'disabled'}>🧹 Clear test data (${n} hour entr${n === 1 ? 'y' : 'ies'}, ${w} payment record${w === 1 ? '' : 's'})</button>
+    <button class="btn soft block" data-act="clearTest" ${n + w ? "" : "disabled"} style="margin-bottom:2px">🧹 Clear test data</button>
+    <p class="hint center" style="margin:0 0 6px">${n + w ? `${n} hour entr${n === 1 ? "y" : "ies"} · ${w} payment record${w === 1 ? "" : "s"}` : "Nothing to clear"}</p>
     <button class="btn primary block" data-act="goLive">🚀 Go live</button></div>`;
 }
 async function clearTest() {
