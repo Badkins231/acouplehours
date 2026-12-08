@@ -560,11 +560,11 @@ function viewSetup() {
     <p style="margin:6px 0 0">${esc(inv.bizName)} added you as <b>${esc(inv.name)}</b> (${esc(inv.role === 'sitter' ? (inv.kind || 'Babysitter') : ROLE[inv.role])}).</p>
     <button class="btn white block" data-act="joinEmail" style="margin-bottom:0">Join now</button></div>`
     : st.emailInv === undefined ? '<p class="muted center">Looking for your invite…</p>' : ''}
-  <form class="form card" data-form="join"><h2>🎟️ I have an invite code</h2><p class="muted" style="margin:0">Sitters, nannies and parents: enter the code your admin sent you.</p>
+  ${inv && !st.showCode ? `<p class="center"><button class="link" data-act="showCode">Have a different invite code?</button></p>` : `<form class="form card" data-form="join"><h2>🎟️ I have an invite code</h2><p class="muted" style="margin:0">Sitters, nannies and parents: enter the code your admin sent you.</p>
     <label>Invite code<input name="code" autocapitalize="characters" autocomplete="off" maxlength="10" placeholder="e.g. K7P2QX" style="text-transform:uppercase;letter-spacing:.1em;font-weight:800"></label>
     <p class="formmsg" role="alert"></p>
-    <button class="btn primary block">Join</button></form>
-  ${!NEW_GROUP ? `<p class="muted center">No invite showing? Ask your admin to add you with <b>${esc(st.user.email)}</b>, then <button class="link" data-act="recheck">check again</button>.</p>` : `<form class="form card" data-form="create"><h2>✨ Set it up (admin)</h2><p class="muted" style="margin:0">Create the group, then add families and sitters and send them invite codes.</p>
+    <button class="btn primary block">Join</button></form>`}
+  ${!NEW_GROUP ? (inv ? "" : `<p class="muted center">No invite showing? Ask your admin to add you with <b>${esc(st.user.email)}</b>, then <button class="link" data-act="recheck">check again</button>.</p>`) : `<form class="form card" data-form="create"><h2>✨ Set it up (admin)</h2><p class="muted" style="margin:0">Create the group, then add families and sitters and send them invite codes.</p>
     <label>Group name<input name="biz" maxlength="60" placeholder="e.g. Rivera Family or Sunny Sitters"></label>
     <label>Your name<input name="name" maxlength="60"></label>
     <div class="two"><label>Week starts<select name="ws">${DAYS.map((d, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
@@ -1050,7 +1050,6 @@ const FORMS = {
     if (!code) throw new Error('Type the invite code first.');
     const inv = await store.get(`invites/${code}`);
     if (!inv) throw new Error("That code wasn't found. Check it, or ask your admin for a new one.");
-    if (!confirm(`Join ${inv.bizName} as ${inv.name} (${ROLE[inv.role]})?`)) return;
     await joinWith(code, inv);
   },
   async create(fd) {
@@ -1097,6 +1096,7 @@ const ACT = {
   enablePush() { enablePush(); },
   pushLater() { LS.setItem('lh.pushAsked', '1'); render(); },
   testPush() { testPush(); },
+  showCode() { st.showCode = true; render(); },
   recheck() { st.emailInv = undefined; render(); },
   async joinEmail() { const inv = st.emailInv; if (!inv) return; try { await joinWith(inv.code, inv); } catch (e) { alert(friendly(e)); } },
   emailInvite(id) { emailInvite(id); },
