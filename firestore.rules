@@ -49,6 +49,12 @@ service cloud.firestore {
       allow delete: if isAdmin(resource.data.bizId);
     }
 
+    // Each phone that turned on notifications. Only its owner can see or change it
+    // (the notification worker reads them with its own service account).
+    match /pushSubs/{uid}/devices/{d} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
     // Lets someone who signs up with the invited email find their invite automatically.
     match /invitesByEmail/{email} {
       allow get: if signedIn() && request.auth.token.email != null && myEmail() == email;

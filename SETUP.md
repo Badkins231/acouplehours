@@ -89,3 +89,21 @@ Example cast: **you = Admin**, one **Parent**, two **Sitters**. Each phone needs
 - **Changing pay** affects only hours added from then on.
 - **Removing someone** stops their access but keeps their history.
 - **Forgot password?** is on the Sign in screen (works once Firebase is connected).
+
+## Part D: Notifications (about 15 minutes, one time)
+
+Notifications are sent by a small free Cloudflare Worker. The secret keys live in the `private` folder on your computer. That folder is never uploaded to GitHub.
+
+1. **Firebase key for the worker:** Firebase console → ⚙️ **Project settings** → **Service accounts** → **Generate new private key** → **Generate key**. A `.json` file downloads. Keep it private.
+2. **Database rules:** Firebase console → **Firestore Database** → **Rules**. Replace everything with the contents of `firestore.rules`, then tap **Publish**.
+3. **Cloudflare account:** sign up free at dash.cloudflare.com. No card needed.
+4. **Create the worker:** **Workers & Pages** → **Create** → **Create Worker** (Hello World), name it `little-hours-push`, then **Deploy**.
+5. **Paste the code:** tap **Edit code**. Delete everything, paste in all of `push/worker.js`, then tap **Deploy**.
+6. **Secrets:** go to the worker's **Settings** → **Variables and Secrets**. Add three, each with type **Secret**:
+   - `VAPID_PUBLIC_KEY`: the long key on line 2 of `private/vapid.txt`
+   - `VAPID_PRIVATE_JWK`: the `{"kty":"EC"...}` line from `private/vapid.txt`
+   - `FIREBASE_SA`: the entire contents of the `.json` file from step 1
+7. **Weekly reminder:** go to the worker's **Settings** → **Trigger events** → **Add** → **Cron Triggers**, enter `0 * * * *`, and tap **Add**. The reminder goes to sitters at 6pm on the last day of the pay week.
+8. **Connect the app:** copy the worker's address (`https://little-hours-push.<you>.workers.dev`) and put it in `config.js` as `url` under `LITTLEHOURS_PUSH`.
+
+**On each phone:** open Little Hours from the Home Screen icon → **Account** (or **Settings** for admins) → **Turn on notifications** → **Allow**. Tap **Test** to check that it works.

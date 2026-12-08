@@ -1,0 +1,206 @@
+// Little Hours notification sender: a Cloudflare Worker.
+// Paste this whole file into the Worker editor in the Cloudflare dashboard.
+//
+// Secrets (Worker → Settings → Variables and Secrets):
+//   VAPID_PRIVATE_JWK   the JSON line from private/vapid.txt
+//   VAPID_PUBLIC_KEY    the long key from private/vapid.txt
+//   FIREBASE_SA         the whole Firebase service-account JSON file
+// Cron trigger (Worker → Settings → Triggers): 0 * * * *   (every hour, for the weekly reminder)
+
+const PROJECT = 'little-hours-cbeaa';
+const API_KEY = 'AIzaSyAk9k51JcIZy9OMMACDJXgk1_-wRL2qaj0';          // public web key, same as config.js
+const APP_URL = 'https://badkins231.github.io/little-hours/';
+const ALLOWED_ORIGINS = ['https://badkins231.github.io', 'http://localhost:8765'];
+const REMINDER_HOUR = 18;                                            // 6pm local, last day of the pay week
+
+// ---------- small helpers ----------
+const te = new TextEncoder();
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+const concat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+const hmac = async (key, data) => new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), data));
+const json = (body, status, origin) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors(origin) } });
+const cors = origin => ({ 'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0], 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Vary': 'Origin' });
+const money = n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2).replace(/\.00$/, '');
+
+// ---------- Google service account → Firestore ----------
+let tokenCache = null;
+async function googleToken(env) {
+  if (tokenCache && tokenCache.exp > Date.now() + 60000) return tokenCache.token;
+  const sa = JSON.parse(env.FIREBASE_SA);
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64u(te.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claims = b64u(te.encode(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })));
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = b64u(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, te.encode(head + '.' + claims)));
+  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=' + head + '.' + claims + '.' + sig });
+  const j = await r.json();
+  if (!j.access_token) throw new Error('Google sign-in failed: ' + JSON.stringify(j));
+  tokenCache = { token: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return tokenCache.token;
+}
+const FS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/`;
+function decode(v) {
+  if (!v) return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return +v.integerValue;
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('mapValue' in v) return fields(v.mapValue.fields);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(decode);
+  return null;
+}
+const fields = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, decode(v)]));
+const docOf = d => ({ id: d.name.split('/').pop(), ...fields(d.fields) });
+async function fsGet(env, path) {
+  const r = await fetch(FS + path, { headers: { Authorization: 'Bearer ' + await googleToken(env) } });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('Firestore ' + r.status + ' ' + await r.text());
+  return docOf(await r.json());
+}
+async function fsList(env, path) {
+  const out = []; let page = '';
+  do {
+    const r = await fetch(FS + path + '?pageSize=300' + (page ? '&pageToken=' + page : ''), { headers: { Authorization: 'Bearer ' + await googleToken(env) } });
+    if (!r.ok) throw new Error('Firestore ' + r.status + ' ' + await r.text());
+    const j = await r.json(); (j.documents || []).forEach(d => out.push(docOf(d))); page = j.nextPageToken || '';
+  } while (page);
+  return out;
+}
+const fsDelete = async (env, path) => fetch(FS + path, { method: 'DELETE', headers: { Authorization: 'Bearer ' + await googleToken(env) } });
+
+// ---------- Web Push (RFC 8291 encryption + VAPID) ----------
+let vapidKey = null;
+async function vapidHeader(env, endpoint) {
+  vapidKey ||= await crypto.subtle.importKey('jwk', JSON.parse(env.VAPID_PRIVATE_JWK), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const head = b64u(te.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const claims = b64u(te.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: APP_URL })));
+  const sig = b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, vapidKey, te.encode(head + '.' + claims)));
+  return `vapid t=${head}.${claims}.${sig}, k=${env.VAPID_PUBLIC_KEY}`;
+}
+async function encrypt(sub, payload) {
+  const uaPub = unb64u(sub.keys.p256dh), auth = unb64u(sub.keys.auth);
+  const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, eph.privateKey, 256));
+  const prkKey = await hmac(auth, shared);
+  const ikm = await hmac(prkKey, concat(te.encode('WebPush: info\0'), uaPub, asPub, new Uint8Array([1])));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmac(salt, ikm);
+  const cek = (await hmac(prk, concat(te.encode('Content-Encoding: aes128gcm\0'), new Uint8Array([1])))).slice(0, 16);
+  const nonce = (await hmac(prk, concat(te.encode('Content-Encoding: nonce\0'), new Uint8Array([1])))).slice(0, 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, concat(te.encode(payload), new Uint8Array([2]))));
+  const head = new Uint8Array(21); head.set(salt); new DataView(head.buffer).setUint32(16, 4096); head[20] = 65;
+  return concat(head, asPub, ct);
+}
+// Send to every device a person turned notifications on for. Dead devices are removed.
+async function pushToUid(env, uid, msg) {
+  if (!uid) return 0;
+  const devices = await fsList(env, `pushSubs/${uid}/devices`);
+  let sent = 0;
+  await Promise.all(devices.map(async d => {
+    try {
+      const sub = JSON.parse(d.sub);
+      const r = await fetch(sub.endpoint, { method: 'POST', body: await encrypt(sub, JSON.stringify(msg)),
+        headers: { Authorization: await vapidHeader(env, sub.endpoint), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '86400', Urgency: 'high' } });
+      if (r.status === 404 || r.status === 410) await fsDelete(env, `pushSubs/${uid}/devices/${d.id}`);
+      else if (r.ok) sent++;
+      else console.log('push failed', r.status, await r.text());
+    } catch (e) { console.log('push error', e.message); }
+  }));
+  return sent;
+}
+
+// ---------- who gets told what ----------
+async function whoIs(idToken) {
+  const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + API_KEY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) });
+  const j = await r.json();
+  return j.users?.[0]?.localId || null;
+}
+function fmtDay(d) { const [y, m, day] = String(d).split('-').map(Number); return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }); }
+function hoursOf(e) {
+  const toMin = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+  let mins = toMin(e.end) - toMin(e.start); if (mins <= 0) mins += 24 * 60;
+  return Math.round(mins / 60 * 100) / 100;
+}
+const fmtH = h => (Math.round(h * 100) / 100) + 'h';
+
+async function handleNotify(env, body) {
+  const uid = await whoIs(body.idToken);
+  if (!uid) return [401, { error: 'not signed in' }];
+  const me = await fsGet(env, `users/${uid}`);
+  if (body.kind === 'test') return [200, { sent: await pushToUid(env, uid, { title: 'Little Hours 🔔', body: "Notifications are on! You're all set.", url: APP_URL }) }];
+  if (!me?.bizId) return [403, { error: 'no group' }];
+  const B = `businesses/${me.bizId}`;
+  const path = String(body.path || '');
+  if (!path.startsWith(B + '/entries/') && !path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
+  const doc = await fsGet(env, path);
+  if (!doc) return [404, { error: 'not found' }];
+  const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
+  const fam = await fsGet(env, `${B}/families/${doc.familyId}`);
+  const famName = fam?.name || 'Your family';
+  const sitter = members.find(m => m.id === doc.memberId);
+  const sitterName = sitter?.name || 'Your sitter';
+  const parents = members.filter(m => m.role === 'payer' && m.familyId === doc.familyId);
+  const admins = members.filter(m => m.role === 'admin');
+  const isAdmin = me.role === 'admin', isTheSitter = me.role === 'sitter' && me.memberId === doc.memberId, isTheParent = me.role === 'payer' && me.familyId === doc.familyId;
+  const others = list => list.filter(m => m.uid && m.uid !== uid);
+  let to = [], msg;
+
+  if (body.kind === 'hours' && path.includes('/entries/')) {
+    if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
+    const h = hoursOf(doc);
+    msg = { title: `${sitterName} added hours 🕒`, body: `${fmtH(h)} on ${fmtDay(doc.date)} · ${money(h * doc.rate)}${doc.note ? ' · ' + doc.note : ''}`, url: APP_URL };
+    to = others(parents);
+  } else if (body.kind === 'paid' && path.includes('/weeks/')) {
+    if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
+    msg = { title: `${famName} paid you 💸`, body: `${money(doc.amount)} for the week of ${fmtDay(doc.weekKey)}. Tap to confirm or send back.`, url: APP_URL };
+    to = others([sitter].filter(Boolean));
+  } else if (body.kind === 'reply' && path.includes('/weeks/')) {
+    if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
+    msg = doc.status === 'disputed'
+      ? { title: `${sitterName} sent a payment back ↩️`, body: `Week of ${fmtDay(doc.weekKey)}: "${doc.comment || ''}"`, url: APP_URL }
+      : { title: `${sitterName} confirmed payment ✅`, body: `${money(doc.amount)} for the week of ${fmtDay(doc.weekKey)}.`, url: APP_URL };
+    to = others([...parents, ...admins]);
+  } else return [400, { error: 'unknown kind' }];
+
+  const uids = [...new Set(to.map(m => m.uid))];
+  const counts = await Promise.all(uids.map(u => pushToUid(env, u, msg)));
+  return [200, { sent: counts.reduce((a, b) => a + b, 0) }];
+}
+
+// Hourly: on the last day of each group's pay week at 6pm (group's own time zone), remind sitters.
+async function weeklyReminder(env) {
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  for (const b of await fsList(env, 'businesses')) {
+    if (!b.tz) continue;
+    let parts;
+    try { parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: b.tz, weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()).map(p => [p.type, p.value])); }
+    catch { continue; }
+    const lastDay = ((b.weekStart ?? 1) + 6) % 7;
+    if (DAYS.indexOf(parts.weekday) !== lastDay || +parts.hour !== REMINDER_HOUR) continue;
+    const sitters = (await fsList(env, `businesses/${b.id}/members`)).filter(m => m.role === 'sitter' && m.active !== false && m.uid);
+    await Promise.all(sitters.map(s => pushToUid(env, s.uid, { title: 'Week wrap-up 🗓️', body: `Hi ${s.name.split(' ')[0]}! Add any hours you haven't logged yet so ${b.name} can pay you.`, url: APP_URL })));
+  }
+}
+
+export default {
+  async fetch(req, env) {
+    const origin = req.headers.get('Origin') || '';
+    if (req.method === 'OPTIONS') return new Response(null, { headers: cors(origin) });
+    if (req.method === 'GET') return new Response('Little Hours notifications are running ✓', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    if (req.method !== 'POST') return json({ error: 'method' }, 405, origin);
+    try {
+      const body = await req.json();
+      const [status, out] = await handleNotify(env, body);
+      return json(out, status, origin);
+    } catch (e) { console.log(e.stack || e.message); return json({ error: e.message }, 500, origin); }
+  },
+  async scheduled(event, env, ctx) { ctx.waitUntil(weeklyReminder(env)); }
+};

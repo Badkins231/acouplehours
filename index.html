@@ -219,6 +219,7 @@ async function firebaseStore(cfg) {
     signIn: (e, p) => A.signInWithEmailAndPassword(auth, e.trim(), p),
     signOut: () => A.signOut(auth),
     resetPw: e => A.sendPasswordResetEmail(auth, e.trim()),
+    idToken: () => auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(null),
     get: async path => snap(await F.getDoc(F.doc(db, path))),
     // Only report a document once the server has confirmed it, so access checks never run on half-saved data.
     watchDoc: (path, cb, err) => F.onSnapshot(F.doc(db, path), { includeMetadataChanges: true }, s => { if (!s.metadata.hasPendingWrites) cb(snap(s)); }, err),
@@ -324,6 +325,7 @@ function startSession(u) {
     if (changed) retries = 0;
     st.profile = p;
     if (changed) subscribeBiz();
+    if (changed && p) checkPush();
     render();
   }, onErr);
   render();
@@ -340,7 +342,12 @@ function subscribeBiz() {
   const p = st.profile; if (!p) return;
   const set = k => d => { st[k] = d; st.got[k] = true; render(); };
   const C = c => `${B()}/${c}`;
-  bizUnsubs.push(store.watchDoc(B(), d => { st.biz = d; if (curWk == null && d) curWk = wkOf(Date.now()); render(); }, onErr));
+  bizUnsubs.push(store.watchDoc(B(), d => {
+    st.biz = d; if (curWk == null && d) curWk = wkOf(Date.now());
+    // The weekly reminder goes out in the group's own time zone; admins record it once.
+    if (d && !d.tz && p.role === 'admin' && !store.demo) store.commit([{ op:'update', path: B(), data: { tz: Intl.DateTimeFormat().resolvedOptions().timeZone } }]).catch(() => {});
+    render();
+  }, onErr));
   if (p.role === 'admin') {
     for (const c of ['members', 'families', 'entries', 'weeks']) bizUnsubs.push(store.watch(C(c), null, set(c), onErr));
     return;
@@ -375,6 +382,59 @@ const TABS = {
 };
 const demoNote = () => (!LS.ok ? `<div class="demo" style="background:var(--danger-2);color:var(--danger)"><b>This browser is blocking saving</b> (private mode or an app preview). Open the link in Safari or Chrome instead.</div>` : '')
   + (store.demo ? `<div class="demo"><b>Demo mode:</b> works on this one device only. To use it on several phones, connect Firebase (see SETUP.md).</div>` : '');
+// ---------- Notifications (sent by the Cloudflare worker, see SETUP.md Part D) ----------
+const PUSH = window.LITTLEHOURS_PUSH || {};
+const pushReady = () => !!(PUSH.url && PUSH.vapidKey) && !store.demo;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushCapable = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushOn = null;   // null = not checked yet
+const b64ToBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function saveSub(sub) {
+  const j = sub.toJSON(), hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(j.endpoint)));
+  const id = [...hash.slice(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
+  await store.commit([{ op:'set', path:`pushSubs/${st.user.uid}/devices/${id}`, data: { sub: JSON.stringify(j), ua: navigator.userAgent.slice(0, 200), updatedAt: Date.now() } }]);
+}
+// On each launch: see if this phone has notifications on, and refresh its address in case it changed.
+async function checkPush() {
+  pushOn = false;
+  if (pushReady() && pushCapable() && Notification.permission === 'granted') {
+    try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) { pushOn = true; await saveSub(sub); } } catch (e) { console.warn(e); }
+  }
+  render();
+}
+function enablePush() {
+  if (!pushCapable() || !standalone()) { alert('Open Little Hours from its Home Screen icon first, then tap Turn on notifications.'); return; }
+  // iPhone only shows the permission question if it's asked straight from the tap.
+  Notification.requestPermission().then(async perm => {
+    LS.setItem('lh.pushAsked', '1');
+    if (perm !== 'granted') { render(); alert('Notifications are off. To turn them on: iPhone Settings → Notifications → Little Hours → Allow Notifications.'); return; }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(PUSH.vapidKey) });
+      await saveSub(sub);
+      pushOn = true; render(); toast('Notifications on 🔔'); notify('test');
+    } catch (e) { console.error(e); alert("Couldn't turn on notifications: " + (e.message || e)); }
+  });
+}
+// Tell the worker something happened; it works out who to notify. Never blocks the app.
+function notify(kind, path) {
+  if (!pushReady()) return;
+  store.idToken().then(t => t && fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, path }), keepalive: true }))
+    .catch(e => console.warn('notify failed', e));
+}
+const pushWhat = () => isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters add hours or reply to a payment';
+function pushCard() {
+  if (!pushReady()) return '';
+  if (!pushCapable() || !standalone()) return `<div class="card"><div class="name">🔔 Notifications</div><p class="sub" style="margin:4px 0 0">To get notifications, add Little Hours to your Home Screen (Safari: Share → Add to Home Screen) and open it from the icon.</p></div>`;
+  if (pushOn) return `<div class="card flex"><div class="grow"><div class="name">🔔 Notifications are on</div><div class="sub">You'll be notified ${pushWhat()}.</div></div><button class="btn soft small" data-act="testPush">Test</button></div>`;
+  if (Notification.permission === 'denied') return `<div class="card"><div class="name">🔕 Notifications are off</div><p class="sub" style="margin:4px 0 0">Turn them on in iPhone Settings → Notifications → Little Hours.</p></div>`;
+  return `<div class="card"><div class="name">🔔 Get notified</div><p class="sub" style="margin:4px 0 8px">Find out ${pushWhat()}.</p><button class="btn primary block" data-act="enablePush" style="margin:0">Turn on notifications</button></div>`;
+}
+// One-time nudge on the first screen, only when it can actually work.
+const pushNudge = () => pushReady() && pushCapable() && standalone() && pushOn === false && Notification.permission === 'default' && !LS.getItem('lh.pushAsked')
+  ? `<div class="card hero"><div class="name">🔔 Turn on notifications?</div><p style="margin:6px 0 10px">Find out ${pushWhat()}.</p>
+    <div class="btnrow" style="margin:0"><button class="btn white" data-act="enablePush" style="margin:0">Turn on</button><button class="btn" data-act="pushLater" style="margin:0;background:transparent;color:#fff">Not now</button></div></div>` : '';
+
 const empty = (emoji, h, p, btn = '') => `<div class="empty"><div class="emoji">${emoji}</div><h2>${h}</h2><p class="muted">${p}</p>${btn}</div>`;
 
 function weekNav() {
@@ -599,7 +659,7 @@ function viewAccount() {   // parent + sitter
     <div class="sub">${isSitter() ? esc(m?.kind || 'Babysitter') : ROLE[st.profile.role]} · ${esc(st.biz.name)}</div></div></div>`;
   if (isSitter()) h += '<h3>My families</h3>' + (st.families.length ? '<div class="list">' + st.families.map(f => `<div class="row">${avatar(f.name, 34)}<div class="grow name">${esc(f.name)}</div><div class="right">${money(rateFor(m.id, f.id))}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>');
   if (isParent() && st.families[0]) { const f = st.families[0]; h += `<h3>${esc(f.name)} · sitters</h3>` + (Object.keys(f.sitters || {}).length ? '<div class="list">' + Object.entries(f.sitters).map(([, s]) => `<div class="row">${avatar(s.name, 34)}<div class="grow name">${esc(s.name)}</div><div class="right">${money(s.rate)}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>'); }
-  return h + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
+  return h + pushCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
 function viewSettings() {   // admin
@@ -611,6 +671,7 @@ function viewSettings() {   // admin
     <p class="hint">Pay weeks run ${DAYS[b.weekStart]} – ${DAYS[(b.weekStart + 6) % 7]}.</p>
     <p class="formmsg" role="alert"></p>
     <button class="btn primary block">Save</button></form>
+  ${pushCard()}
   <button class="btn block" data-act="signOut">Sign out</button>
   ${store.demo ? '<button class="btn danger block" data-act="resetDemo">Erase demo data</button>' : ''}
   <p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
@@ -630,7 +691,7 @@ function render() {
     if (!tabs.some(t => t[0] === st.tab)) st.tab = tabs[0][0];
     title = tabs.find(t => t[0] === st.tab)[1];
     if (isParent() && st.tab === 'overview' && st.families[0]) title = st.families[0].name;
-    html = VIEWS[st.tab]();
+    html = (st.tab === tabs[0][0] ? pushNudge() : '') + VIEWS[st.tab]();
   }
   $('#title').textContent = title;
   $('#biz').textContent = p && st.biz ? st.biz.name : '';
@@ -695,7 +756,9 @@ function entrySheet(id, mid, fid) {
       const rate = admin ? round2(num(fd.rate)) : e ? e.rate : rateFor(mid, fd.fid);
       const data = { memberId: mid, familyId: fd.fid, date: fd.date, start: fd.start, end: fd.end, rate, note: (fd.note || '').trim().slice(0, 200), weekKey,
         createdBy: e?.createdBy ?? st.user.uid, createdAt: e?.createdAt ?? Date.now(), updatedAt: Date.now() };
-      await store.commit([{ op:'set', path:`${B()}/entries/${e?.id ?? store.newId()}`, data }]);
+      const path = `${B()}/entries/${e?.id ?? store.newId()}`;
+      await store.commit([{ op:'set', path, data }]);
+      if (!e) notify('hours', path);
       LS.setItem('lh.lastTimes', JSON.stringify({ start: fd.start, end: fd.end }));
       if (!admin) LS.setItem('lh.lastFam', fd.fid);
       curWk = parseDT(weekKey);
@@ -728,6 +791,7 @@ function paySheet(mid, fid) {
       await store.commit([{ op:'set', path: weekPath(mid, fid, key), data: { memberId: mid, familyId: fid, weekKey: key, status:'paid', hours: round2(s.hours), amount: s.amount,
         paidAt: Date.now(), paidBy: myName(), paidNote: note, comment:'', respondedAt: null,
         log: [...(s.w?.log || []), { t: Date.now(), by: myName(), a:'paid', note, amount: s.amount }] } }]);
+      notify('paid', weekPath(mid, fid, key));
       toast(`${sitterName(mid)} marked paid 💸`);
     }
   });
@@ -740,6 +804,7 @@ function disputeSheet(fid) {
     async save(fd) {
       const c = fd.comment.trim(); if (!c) return false;
       await store.commit([{ op:'update', path: weekPath(mid, fid, key), data: { status:'disputed', comment: c, respondedAt: Date.now(), log: [...(s.w.log || []), { t: Date.now(), by: myName(), a:'disputed', note: c }] } }]);
+      notify('reply', weekPath(mid, fid, key));
       toast('Sent back');
     }
   });
@@ -931,7 +996,7 @@ const FORMS = {
     if (!fd.biz.trim() || !fd.name.trim()) throw new Error('Type a group name and your name.');
     const bizId = store.newId(), mid = store.newId(), uid = st.user.uid;
     await store.commit([
-      { op:'set', path:`businesses/${bizId}`, data: { name: fd.biz.trim(), ownerUid: uid, currency: fd.cur, weekStart: +fd.ws, createdAt: Date.now() } },
+      { op:'set', path:`businesses/${bizId}`, data: { name: fd.biz.trim(), ownerUid: uid, currency: fd.cur, weekStart: +fd.ws, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, createdAt: Date.now() } },
       { op:'set', path:`businesses/${bizId}/members/${mid}`, data: { name: fd.name.trim(), role:'admin', rate: 0, uid, active: true, invite: null, familyId: null, createdAt: Date.now() } },
       { op:'set', path:`users/${uid}`, data: { bizId, memberId: mid, role:'admin', familyId: null, email: st.user.email } }]);
   },
@@ -962,10 +1027,14 @@ const ACT = {
     if (!confirm(`Confirm you received ${money(s.w.amount)} from ${famName(fid)}?`)) return;
     try {
       await store.commit([{ op:'update', path: weekPath(mid, fid, key), data: { status:'accepted', respondedAt: Date.now(), log: [...(s.w.log || []), { t: Date.now(), by: myName(), a:'accepted' }] } }]);
+      notify('reply', weekPath(mid, fid, key));
       toast('Confirmed. Thanks! 💜');
     } catch (e) { onErr(e); }
   },
   dispute(_, el) { disputeSheet(el.dataset.fid); },
+  enablePush() { enablePush(); },
+  pushLater() { LS.setItem('lh.pushAsked', '1'); render(); },
+  testPush() { notify('test'); toast('Test sent. It should arrive in a few seconds.'); },
   recheck() { st.emailInv = undefined; render(); },
   async joinEmail() { const inv = st.emailInv; if (!inv) return; try { await joinWith(inv.code, inv); } catch (e) { alert(friendly(e)); } },
   emailInvite(id) { emailInvite(id); },
