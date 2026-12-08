@@ -761,7 +761,8 @@ function familySheet(id) {
     ${free.length ? `<div class="two" style="grid-template-columns:2fr 1fr"><label>Assign a sitter<select name="add"><option value="">Choose…</option>${free.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>
       <label>$/hr<input type="number" name="addRate" min="0" step="0.01" inputmode="decimal"></label></div>`
       : sitters.length ? '' : '<p class="hint">Add sitters in the People tab first.</p>'}
-    ${f ? `<h3 style="margin-left:0">Parents</h3><p class="hint" style="margin-top:0">${parents.length ? esc(parents.map(p => p.name + (p.uid ? ' ✓' : ` (code ${p.invite})`)).join(', ')) : 'None yet. Add parents in the People tab.'}</p>` : ''}
+    ${f ? `<h3 style="margin-left:0">Parents</h3><p class="hint" style="margin-top:0">${parents.length ? esc(parents.map(p => p.name + (p.uid ? ' ✓' : ` (code ${p.invite})`)).join(', ')) : 'None yet.'} Every parent in a family sees the same hours and can mark weeks paid.</p>
+      <button type="button" class="btn pink small" data-act="addParentTo" data-id="${f.id}">+ Add a parent</button>` : ''}
     ${sheetActions({ del: f && !hasHours ? 'Delete' : '' })}`, {
     async save(fd) {
       const name = fd.name.trim(); if (!name) return false;
@@ -781,7 +782,7 @@ function familySheet(id) {
   }, 'family');
 }
 
-function memberSheet(id, role) {
+function memberSheet(id, role, presetFid) {
   const m = id ? member(id) : null; role = m?.role ?? role;
   const owner = m && m.uid === st.biz.ownerUid;
   const fams = [...st.families].sort(byName);
@@ -798,7 +799,7 @@ function memberSheet(id, role) {
       <p class="hint">Change a sitter's pay for one family in the Families tab. New pay applies to hours added from now on.</p>
     </div>
     <div data-for="payer" ${role === 'payer' ? '' : 'hidden'}>
-      <label>Family<select name="fid">${fams.map(f => `<option value="${f.id}" ${m?.familyId === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="new" ${fams.length ? '' : 'selected'}>+ New family…</option></select></label>
+      <label>Family<select name="fid">${fams.map(f => `<option value="${f.id}" ${(m?.familyId ?? presetFid) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="new" ${fams.length ? '' : 'selected'}>+ New family…</option></select></label>
       <label data-newfam ${fams.length ? 'hidden' : ''}>New family name<input name="newFam" maxlength="60" placeholder="e.g. The Smiths"></label>
       <p class="hint">Parents see and pay only their own family's sitter hours.</p>
     </div>
@@ -970,6 +971,7 @@ const ACT = {
   emailInvite(id) { emailInvite(id); },
   addFamily() { familySheet(null); },
   editFamily(id) { familySheet(id); },
+  addParentTo(id) { memberSheet(null, 'payer', id); },
   addMember(_, el) { memberSheet(null, el.dataset.role); },
   editMember(id) { memberSheet(id); },
   shareInvite(id) { shareInvite(id); },
