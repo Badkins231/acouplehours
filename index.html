@@ -565,7 +565,7 @@ function viewPeople() {
       <div class="sub">${esc(extra)}</div>${m.joinedEmail || m.email ? `<div class="sub">✉️ ${esc(m.joinedEmail || m.email)}</div>` : ''}</div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
   };
   const sect = (t, a) => a.length ? `<h3>${t}</h3><div class="list">${a.map(row).join('')}</div>` : '';
-  return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button></div>`
+  return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button><button class="btn soft" data-act="addMember" data-role="admin">+ Admin</button></div>`
     + sect('💜 Sitters & nannies', ms.filter(m => m.role === 'sitter' && m.active)) + sect('👪 Parents', ms.filter(m => m.role === 'payer' && m.active))
     + sect('⭐ Admins', ms.filter(m => m.role === 'admin' && m.active)) + sect('Removed', ms.filter(m => !m.active));
 }
@@ -789,7 +789,7 @@ function memberSheet(id, role) {
   openSheet(`<h2>${title}</h2>
     <label>Name<input name="name" required maxlength="60" autocomplete="off" value="${esc(m?.name)}"></label>
     ${owner ? '' : `<label>Email <span style="font-weight:500">${m?.uid ? '(signed in with)' : '(they sign up with this, and get connected automatically)'}</span><input type="email" name="email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com" value="${esc(m?.joinedEmail || m?.email)}" ${m?.uid ? 'readonly' : ''}></label>`}
-    ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer'].concat(role === 'admin' ? ['admin'] : []).map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
+    ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
     <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}>
       <label>Type<select name="kind">${KINDS.map(k => `<option ${k === (m?.kind || 'Babysitter') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       <label>Usual hourly pay<input type="number" name="rate" min="0" step="0.01" inputmode="decimal" value="${m ? m.rate : ''}" placeholder="0.00"></label>
