@@ -139,6 +139,7 @@ async function handleNotify(env, body) {
   if (!me?.bizId) return [403, { error: 'no group' }];
   const B = `businesses/${me.bizId}`;
   const path = String(body.path || '');
+  if (body.kind === 'payout') return payoutChanged(env, uid, me, B, path);
   if (!path.startsWith(B + '/entries/') && !path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
   // Undone weeks are kept with status "unpaid". (Older app versions deleted the week; then its details come from the id.)
   let doc = await fsGet(env, path);
@@ -147,6 +148,15 @@ async function handleNotify(env, body) {
     doc = { memberId, familyId, weekKey, status: 'unpaid' };
   }
   if (!doc) return [404, { error: 'not found' }];
+  // Several weeks paid (or confirmed) together in one payment.
+  const docs = [doc];
+  if (Array.isArray(body.paths)) for (const p of body.paths.slice(0, 12)) {
+    if (p === path) continue;
+    if (typeof p !== 'string' || !p.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
+    const d = await fsGet(env, p);
+    if (!d || d.familyId !== doc.familyId) return [400, { error: 'bad group' }];
+    docs.push(d);
+  }
   const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
   const fam = await fsGet(env, `${B}/families/${doc.familyId}`);
   if (fam?.muted) return [200, { sent: 0, muted: true }];   // admin switched this family's notifications off
@@ -176,25 +186,67 @@ async function handleNotify(env, body) {
             [followers, m(`${sitterName}'s hours at ${famName} were deleted 🗑️`, `${fmtH(h)} on ${fmtDay(doc.date)}`)]];
   } else if (body.kind === 'paid' && path.includes('/weeks/')) {
     if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
-    jobs = [[[sitter].filter(Boolean), m(`${famName} paid you 💸`, `${money(doc.amount)} for the week of ${week}. Tap to confirm or send back.`)],
-            [watchers, m(`${famName} paid ${sitterName} 💸`, `${money(doc.amount)} for the week of ${week}.`)],
-            [followers, m(`${famName} paid ${sitterName} 💸`, `Week of ${week}.`)]];
+    const g = group(docs, members);
+    if (!g) return [400, { error: 'bad group' }];
+    jobs = [[[g.recip].filter(Boolean), g.simple ? m(`${famName} paid you 💸`, `${money(doc.amount)} for the week of ${week}. Tap to confirm or send back.`)
+                                                : m(`${famName} paid you ${money(g.total)} 💸`, `For ${g.list} · week of ${week}. Tap to confirm.`)]];
+    for (const d of docs) if (d.memberId !== g.rid) jobs.push([[members.find(x => x.id === d.memberId)].filter(Boolean), m(`${famName} paid for your week 💸`, `${money(d.amount)} sent to ${g.rname} · week of ${week}.`)]);
+    jobs.push([g.watch, m(`${famName} paid ${g.names} 💸`, `${money(g.total)}${g.simple ? '' : ' sent to ' + g.rname} · week of ${week}.`)], [followers, m(`${famName} paid ${g.names} 💸`, `Week of ${week}.`)]);
   } else if (body.kind === 'unpaid' && path.includes('/weeks/')) {
     if (doc.status !== 'unpaid') return [409, { error: 'still paid' }];
     if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
     jobs = [[[sitter].filter(Boolean), m(`${famName} undid a payment ↩️`, `Week of ${week} is back to not paid.`)],
             [[...watchers, ...followers], m(`${famName} undid ${sitterName}'s payment ↩️`, `Week of ${week} is back to not paid.`)]];
   } else if (body.kind === 'reply' && path.includes('/weeks/')) {
-    if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
-    const disputed = doc.status === 'disputed';
-    if (doc.status === 'paid') jobs = [[[...parents, ...admins, ...watchers, ...followers], m(`${sitterName} took back a confirmation ⏪`, `Week of ${week} with ${famName} is waiting for their OK again.`)]];
-    else jobs = [[[...parents, ...admins], disputed ? m(`${sitterName} sent a payment back ↩️`, `Week of ${week}: "${doc.comment || ''}"`) : m(`${sitterName} confirmed payment ✅`, `${money(doc.amount)} for the week of ${week}.`)],
-            [[...watchers, ...followers], disputed ? m(`${sitterName} sent back a payment from ${famName} ↩️`, `Week of ${week}.`) : m(`${sitterName} confirmed payment from ${famName} ✅`, `Week of ${week}.`)]];
+    const g = group(docs, members);
+    if (!g) return [400, { error: 'bad group' }];
+    const isConfirmer = me.memberId === g.rid && (doc.paidTo ? true : me.role === 'sitter');
+    if (!isConfirmer && !isAdmin) return [403, { error: 'not yours' }];
+    const who = g.rname, what = g.simple ? 'payment' : `the ${money(g.total)} payment for ${g.names}`;
+    const kids = docs.filter(d => d.memberId !== g.rid).map(d => members.find(x => x.id === d.memberId)).filter(Boolean);
+    if (doc.status === 'paid') jobs = [[[...parents, ...admins, ...g.watch, ...followers, ...kids], m(`${who} took back a confirmation ⏪`, `${g.simple ? '' : g.names + ' · '}Week of ${week} with ${famName} is waiting for their OK again.`)]];
+    else if (doc.status === 'disputed') jobs = [[[...parents, ...admins], m(`${who} sent back ${what} ↩️`, `Week of ${week}: "${doc.comment || ''}"`)],
+            [[...g.watch, ...followers, ...kids], m(`${who} sent back a payment from ${famName} ↩️`, `Week of ${week}.`)]];
+    else jobs = [[[...parents, ...admins], m(`${who} confirmed ${what} ✅`, `${money(g.total)} for the week of ${week}.`)],
+            [[...g.watch, ...followers, ...kids], m(`${who} confirmed the payment from ${famName} ✅`, `Week of ${week}.`)]];
   } else return [400, { error: 'unknown kind' }];
 
   // Skip the sender, anyone not signed up yet, and anyone an admin switched notifications off for.
   const done = new Set([uid]), work = [];
   for (const [people, msg] of jobs) for (const p of people) if (p.uid && !p.notifyOff && !done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, msg)); }
+  const counts = await Promise.all(work);
+  return [200, { sent: counts.reduce((a, b) => a + b, 0) }];
+}
+
+// The person who received the money for a set of weeks, and a summary of them.
+function group(docs, members) {
+  const rid = docs[0].paidTo || docs[0].memberId;
+  if (docs.some(d => (d.paidTo || d.memberId) !== rid)) return null;
+  const nameOf = id => members.find(x => x.id === id)?.name || 'Sitter';
+  const recip = members.find(x => x.id === rid);
+  return { rid, recip, rname: recip?.name || 'them', simple: docs.length === 1 && rid === docs[0].memberId,
+    total: docs.reduce((a, d) => a + (+d.amount || 0), 0), names: docs.map(d => nameOf(d.memberId)).join(', '),
+    list: docs.map(d => `${nameOf(d.memberId)} ${money(d.amount)}`).join(', '),
+    watch: members.filter(x => x.role === 'watcher' && docs.some(d => (x.watchIds || []).includes(d.memberId))) };
+}
+
+// Someone's Venmo / Cash App / Zelle (or who their pay goes to) changed: tell admins and the parents who pay them,
+// so a swapped account can't go unnoticed.
+async function payoutChanged(env, uid, me, B, path) {
+  if (!path.startsWith(B + '/payouts/')) return [400, { error: 'bad path' }];
+  const mid = path.split('/').pop(), p = await fsGet(env, path);
+  if (!p) return [404, { error: 'not found' }];
+  if (me.role !== 'admin' && me.memberId !== mid) return [403, { error: 'not yours' }];
+  const last = (p.history || []).slice(-1)[0];
+  if (!last || Date.now() - last.t > 10 * 60 * 1000) return [200, { sent: 0 }];
+  const members = (await fsList(env, `${B}/members`)).filter(x => x.active !== false);
+  const payouts = await fsList(env, `${B}/payouts`), fams = await fsList(env, `${B}/families`);
+  const paysThrough = new Set([mid, ...payouts.filter(x => x.payTo === mid).map(x => x.id)]);   // them, plus anyone whose pay goes to them
+  const famIds = new Set(fams.filter(f => !f.muted && (f.sitterIds || []).some(s => paysThrough.has(s))).map(f => f.id));
+  const to = members.filter(x => x.role === 'admin' || (x.role === 'payer' && famIds.has(x.familyId)) || x.id === mid);
+  const msg = { title: `${p.name || 'Someone'}'s payment details changed 💳`, body: `${last.change}${last.by ? ' · by ' + last.by : ''}`, url: APP_URL };
+  const done = new Set([uid]), work = [];
+  for (const x of to) if (x.uid && !x.notifyOff && !done.has(x.uid)) { done.add(x.uid); work.push(pushToUid(env, x.uid, msg)); }
   const counts = await Promise.all(work);
   return [200, { sent: counts.reduce((a, b) => a + b, 0) }];
 }

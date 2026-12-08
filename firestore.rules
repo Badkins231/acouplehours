@@ -36,6 +36,19 @@ service cloud.firestore {
         && request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null)
         && request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null);
     }
+    // Payments: a week can be marked paid to someone else (paidTo) only if that's where the admin set this sitter's pay to go.
+    function payoutPath(b, m) { return /databases/$(database)/documents/businesses/$(b)/payouts/$(m); }
+    function paidToOK(b) {
+      return request.resource.data.get('paidTo', null) == null
+        || (resource != null && request.resource.data.get('paidTo', null) == resource.data.get('paidTo', null))
+        || (exists(payoutPath(b, request.resource.data.memberId))
+            && get(payoutPath(b, request.resource.data.memberId)).data.get('payTo', null) == request.resource.data.paidTo);
+    }
+    // Whoever received the money confirms it: the sitter, or the person their pay was sent to.
+    function isConfirmer(b) {
+      return (resource.data.get('paidTo', null) == null && isSitter(b, resource.data.memberId))
+        || (resource.data.get('paidTo', null) != null && inBiz(b) && me().memberId == resource.data.paidTo);
+    }
     function addsOneLogStep() { return keepsList('log') && newList('log').size() == oldList('log').size() + 1; }
     function validEntry(d) {
       return d.memberId is string && d.familyId is string && d.date is string && d.start is string && d.end is string
@@ -112,14 +125,26 @@ service cloud.firestore {
         allow delete: if false;   // "Delete" marks hours as deleted instead (see keepsEntryTrail)
       }
 
+      // How each person gets paid. Everyone in the group can read it (parents need it to pay);
+      // only an admin or the person themselves can change it, only an admin can redirect someone's pay,
+      // and every change is kept in history.
+      match /payouts/{m} {
+        allow read: if inBiz(b);
+        allow create, update: if (resource == null || keepsList('history')) && (isAdmin(b)
+          || (inBiz(b) && me().memberId == m
+              && request.resource.data.get('payTo', null) == (resource == null ? null : resource.data.get('payTo', null))));
+        allow delete: if false;
+      }
+
       match /weeks/{w} {
-        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId);
-        allow create: if isAdmin(b) || (isParentOf(b, request.resource.data.familyId) && request.resource.data.status == 'paid'
-          && w == request.resource.data.memberId + '_' + request.resource.data.familyId + '_' + request.resource.data.weekKey);
-        allow update: if addsOneLogStep() && (isAdmin(b)
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId)
+          || (inBiz(b) && resource.data.paidTo == me().memberId);
+        allow create: if paidToOK(b) && (isAdmin(b) || (isParentOf(b, request.resource.data.familyId) && request.resource.data.status == 'paid'
+          && w == request.resource.data.memberId + '_' + request.resource.data.familyId + '_' + request.resource.data.weekKey));
+        allow update: if addsOneLogStep() && paidToOK(b) && (isAdmin(b)
           || (isParentOf(b, resource.data.familyId) && request.resource.data.familyId == resource.data.familyId
               && request.resource.data.memberId == resource.data.memberId && request.resource.data.status in ['paid', 'unpaid'])
-          || (isSitter(b, resource.data.memberId)
+          || (isConfirmer(b)
               && ((resource.data.status == 'paid' && request.resource.data.status in ['accepted', 'disputed'])
                   || (resource.data.status == 'accepted' && request.resource.data.status in ['paid', 'disputed']))
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'comment', 'respondedAt', 'log'])));

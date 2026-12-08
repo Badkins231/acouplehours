@@ -339,7 +339,7 @@ function subscribeBiz() {
     if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
-  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], got: {}, detail: null });
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], got: {}, detail: null });
   const p = st.profile; if (!p) return;
   const set = k => d => {
     if (k === 'entries') { st.deletedEntries = d.filter(x => x.deleted); d = d.filter(x => !x.deleted); }
@@ -353,6 +353,8 @@ function subscribeBiz() {
     if (d && !d.tz && p.role === 'admin' && !store.demo) store.commit([{ op:'update', path: B(), data: { tz: Intl.DateTimeFormat().resolvedOptions().timeZone } }]).catch(() => {});
     render();
   }, onErr));
+  bizUnsubs.push(store.watch(C('payouts'), null, d => { st.payouts = Object.fromEntries(d.map(x => [x.id, x])); render(); }, () => {}));
+  if (p.role === 'sitter' || p.role === 'watcher') bizUnsubs.push(store.watch(C('weeks'), ['paidTo', '==', p.memberId], d => { st.toMe = d; render(); }, () => {}));
   if (p.role === 'admin') {
     for (const c of ['members', 'families', 'entries', 'weeks']) bizUnsubs.push(store.watch(C(c), null, set(c), onErr));
     return;
@@ -442,9 +444,9 @@ function enablePush() {
   });
 }
 // Tell the worker something happened; it works out who to notify. Never blocks the app.
-function notify(kind, path) {
+function notify(kind, path, paths) {
   if (!pushReady()) return Promise.resolve({ error: 'notifications are not set up' });
-  return store.idToken().then(t => t ? fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, path }), keepalive: true }).then(r => r.json()) : { error: 'not signed in' })
+  return store.idToken().then(t => t ? fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, path, paths }), keepalive: true }).then(r => r.json()) : { error: 'not signed in' })
     .catch(e => { console.warn('notify failed', e); return { error: e.message || 'network error' }; });
 }
 async function testPush() {
@@ -505,7 +507,7 @@ function pairBlock(mid, fid) {
   let h = `<div class="card"><div class="flex"><div class="grow"><div class="big">${money(s.amount)}</div>
     <div class="sub">${fmtH(s.hours)} · ${money(rateFor(mid, fid))}/hr</div></div><span class="badge ${stt.c}">${stt.t}</span></div>`;
   if (s.w) {
-    h += `<div class="note info">Paid ${money(s.w.amount)} on ${fmtWhen(s.w.paidAt)} by ${esc(s.w.paidBy)}${s.w.paidNote ? ` · ${esc(s.w.paidNote)}` : ''}</div>`;
+    h += `<div class="note info">Paid ${money(s.w.amount)} on ${fmtWhen(s.w.paidAt)} by ${esc(s.w.paidBy)}${s.w.paidNote ? ` · ${esc(s.w.paidNote)}` : ''}${s.w.paidTo ? ` · sent to ${esc(s.w.paidToName || personName(s.w.paidTo))}` : ''}${s.w.groupTotal ? ` · part of one ${money(s.w.groupTotal)} payment` : ''}</div>`;
     if (s.w.status === 'disputed') h += `<div class="note bad"><b>${isSitter() ? 'You sent this back:' : esc(sitterName(mid)) + ' sent this back:'}</b> “${esc(s.w.comment)}”<br>${isSitter() ? 'You can fix your hours now. Waiting for it to be paid again.' : 'Check the hours, then mark it paid again.'}</div>`;
     if (Math.abs(s.w.amount - s.amount) > 0.005) h += `<div class="note warn">Hours changed since it was paid: now ${money(s.amount)} (difference ${money(s.amount - s.w.amount)}).</div>`;
   }
@@ -513,6 +515,10 @@ function pairBlock(mid, fid) {
   if (canPay) {
     if (s.es.length && (!s.w || s.w.status === 'disputed')) h += `<div class="btnrow"><button class="btn primary" data-act="markPaid" ${d}>${s.w ? 'Mark paid again' : '💸 Mark week paid'}</button></div>`;
     else if (s.w) h += `<div class="btnrow"><button class="btn small" data-act="undoPaid" ${d}>Undo paid</button></div>`;
+  } else if (isSitter() && s.w && confirmerOf(s.w) !== st.profile.memberId) {
+    h += `<p class="hint">Paid to ${esc(s.w.paidToName || personName(s.w.paidTo))}. They'll confirm it.</p>`;
+  } else if (isSitter() && s.w?.groupId && (s.w.groupCount || 1) > 1 && ['paid', 'accepted'].includes(s.w.status)) {
+    h += `<p class="hint">Part of one ${money(s.w.groupTotal)} payment. Confirm it under <b>Payments to you</b> above.</p>`;
   } else if (isSitter() && s.w?.status === 'accepted') {
     h += `<p class="hint">Confirmed by mistake?</p><div class="btnrow"><button class="btn small" data-act="unconfirm" ${d}>Undo confirm</button></div>`;
   } else if (isSitter() && s.w?.status === 'paid') {
@@ -613,6 +619,7 @@ function viewOverview() {   // admin + parent
   const all = groups.flatMap(g => g.rows);
   h += `<div class="card hero"><div class="sub">Still owed this week</div><div class="big">${money(sum(all.filter(owing), s => s.amount))}</div>
     <div class="stats"><div><b>${fmtH(sum(all, s => s.hours))}</b><small>Hours</small></div><div><b>${money(sum(all.filter(s => s.w), s => s.w.amount))}</b><small>Paid</small></div></div></div>`;
+  if (isParent()) h += payTogetherCard(all);
   for (const g of groups) {
     h += `<h3>${isAdmin() ? '🏡 ' + esc(g.f.name) : 'Your sitters'}</h3>`;
     h += g.rows.length ? '<div class="list">' + g.rows.map(s => {
@@ -679,6 +686,7 @@ function viewHours() {   // sitter
   let h = weekNav() + `<div class="card hero"><div class="sub">Earned this week</div><div class="big">${money(sum(all, s => s.amount))}</div>
     <div class="sub">${fmtH(sum(all, s => s.hours))}</div>
     ${st.families.length ? `<button class="btn white block" data-act="addEntry" style="margin-bottom:0">+ Add hours</button>` : ''}</div>`;
+  h += toMeCard();
   for (const fid of fids.sort((a, b) => famName(a).localeCompare(famName(b)))) h += `<h3>🏡 ${esc(famName(fid))}</h3>` + pairBlock(me.id, fid);
   return h;
 }
@@ -693,7 +701,7 @@ function viewHistory() {   // sitter
 
 function viewWatch() {   // sitter's parent: read-only
   const key = dIn(curWk), ids = st.profile.watchIds || [];
-  let h = weekNav();
+  let h = toMeCard() + weekNav();
   for (const mid of ids) {
     const pairs = pairsOf(x => x.memberId === mid && x.weekKey === key), sums = pairs.map(p => pairSummary(mid, p.fid, key));
     h += `<h3>${esc(sitterName(mid))}</h3>`;
@@ -734,12 +742,16 @@ function activityEvents() {
   for (const w of st.allWeeks || st.weeks) for (const l of w.log || []) {
     const wk = `Week of ${fmtDate(parseDT(w.weekKey), { month:'short', day:'numeric' })}`, f = famName(w.familyId);
     const base = { t: l.t, mid: w.memberId, fid: w.familyId };
-    if (l.a === 'paid') ev.push({ ...base, icon: '💸', title: `${f} paid ${whom(w.memberId)} ${money(l.amount ?? w.amount)}`, sub: wk + (l.by ? ` · by ${l.by}` : '') + (l.note ? ` · ${l.note}` : '') });
+    if (l.a === 'paid') ev.push({ ...base, icon: '💸', title: `${f} paid ${whom(w.memberId)} ${money(l.amount ?? w.amount)}`, sub: wk + (l.to ? ` · sent to ${l.to}` : '') + (l.group ? ` · part of one ${money(l.group)} payment` : '') + (l.by ? ` · by ${l.by}` : '') + (l.note ? ` · ${l.note}` : '') });
     else if (l.a === 'accepted') ev.push({ ...base, icon: '✅', title: `${who(w.memberId)} confirmed the payment from ${f}`, sub: wk });
     else if (l.a === 'unpaid') ev.push({ ...base, icon: '⏪', title: `${f} undid the payment to ${whom(w.memberId)}${l.amount != null ? ' (' + money(l.amount) + ')' : ''}`, sub: wk + (l.by ? ` · by ${l.by}` : '') });
     else if (l.a === 'unconfirmed') ev.push({ ...base, icon: '⏪', title: `${who(w.memberId)} took back the confirmation for ${f}`, sub: wk });
     else if (l.a === 'disputed') ev.push({ ...base, icon: '↩️', title: `${who(w.memberId)} sent back the payment from ${f}`, sub: wk + (l.note ? ` · "${l.note}"` : '') });
   }
+  const mine = new Set([me, ...(st.profile.watchIds || [])]);
+  const relevant = id => isAdmin() || mine.has(id) || payout(id).payTo === me || isParent() && st.families.some(f => (f.sitterIds || []).some(s => s === id || receiverOf(s) === id));
+  for (const [id, p] of Object.entries(st.payouts || {})) if (relevant(id)) for (const x of p.history || [])
+    ev.push({ t: x.t, icon: '💳', mid: id, title: `${id === me ? 'Your' : (p.name || personName(id)) + "'s"} payment details changed`, sub: x.change + (x.by ? ` · by ${x.by}` : '') });
   return ev.filter(x => x.t).sort((a, b) => b.t - a.t);
 }
 function viewActivity() {
@@ -772,6 +784,9 @@ function viewAccount() {   // parent + sitter + sitter's parent
   if (isSitter()) h += '<h3>My families</h3>' + (st.families.length ? '<div class="list">' + st.families.map(f => `<div class="row">${avatar(f.name, 34)}<div class="grow name">${esc(f.name)}</div><div class="right">${money(rateFor(m.id, f.id))}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>');
   if (isWatcher()) h += `<p class="muted" style="margin:10px 6px">Parent of ${esc((st.profile.watchIds || []).map(sitterName).join(', ') || 'no one yet')}. You can see their hours and payments, but can't change anything.</p>`;
   if (isParent() && st.families[0]) { const f = st.families[0]; h += `<h3>${esc(f.name)} · sitters</h3>` + (Object.keys(f.sitters || {}).length ? '<div class="list">' + Object.entries(f.sitters).map(([, s]) => `<div class="row">${avatar(s.name, 34)}<div class="grow name">${esc(s.name)}</div><div class="right">${money(s.rate)}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>'); }
+  if (isSitter() || isWatcher()) { const p = payout(st.profile.memberId);
+    h += `<form class="form card" data-form="payout"><h2>💳 How you get paid</h2><p class="muted" style="margin:0">Parents see a button that opens your payment app with the amount filled in. Fill in the ones you use.</p>
+      ${payoutFields(p)}${p.payTo ? `<p class="hint">Your pay is sent to <b>${esc(personName(p.payTo))}</b>. Ask your admin to change that.</p>` : ''}<p class="formmsg" role="alert"></p><button class="btn primary block">Save</button></form>`; }
   return h + pushCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
@@ -900,22 +915,110 @@ function updatePreview() {
   pv.textContent = `${fmtDate(parseDT(f.date.value), { weekday:'short', month:'short', day:'numeric' })} · ${fmtH(h)} × ${money(rate)} = ${money(h * rate)}`;
 }
 
-function paySheet(mid, fid) {
-  const key = dIn(curWk), s = pairSummary(mid, fid, key);
-  openSheet(`<h2>Mark week paid 💸</h2><div class="card flex">${avatar(sitterName(mid))}<div class="grow"><div class="name">${esc(sitterName(mid))}</div>
-    <div class="sub">${esc(famName(fid))} · ${weekLabel(curWk)} · ${fmtH(s.hours)}</div></div><div class="name">${money(s.amount)}</div></div>
-    <label>How did you pay? (optional)<input name="note" maxlength="100" placeholder="Cash, Venmo, Zelle…"></label>
-    <p class="hint">${esc(sitterName(mid))} will be asked to accept it or send it back with a comment.</p>${sheetActions({ save: 'Mark paid' })}`, {
+// ---------- Paying: Venmo / Cash App / Zelle links, and paying several people in one payment ----------
+// Each person's payout info lives in payouts/{memberId}: venmo, cashapp, zelle, and payTo (whose account gets their pay).
+const payout = mid => st.payouts?.[mid] || {};
+const receiverOf = mid => payout(mid).payTo || mid;
+const personName = mid => member(mid)?.name || payout(mid).name || sitterName(mid);
+const cleanVenmo = v => (v || '').trim().replace(/^@/, '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+const cleanCash = v => (v || '').trim().replace(/^\$/, '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+const cleanZelle = v => (v || '').trim().replace(/[<>"]/g, '').slice(0, 80);
+function payButtons(rid, amount, note) {
+  const p = payout(rid), amt = (Math.round(amount * 100) / 100).toFixed(2), n = encodeURIComponent(note), out = [];
+  if (p.venmo) out.push(`<a class="btn primary block center" style="background:#3d95ce;text-decoration:none" data-paymethod="Venmo" href="venmo://paycharge?txn=pay&amp;recipients=${encodeURIComponent(p.venmo)}&amp;amount=${amt}&amp;note=${n}">Venmo @${esc(p.venmo)} · ${money(amount)}</a>
+    <p class="hint center" style="margin-top:-4px">Venmo app not opening? <a href="https://venmo.com/${encodeURIComponent(p.venmo)}?txn=pay&amp;amount=${amt}&amp;note=${n}" target="_blank" rel="noopener" data-paymethod="Venmo">Use the Venmo website</a></p>`);
+  if (p.cashapp) out.push(`<a class="btn block center" style="background:#00c244;color:#fff;text-decoration:none" data-paymethod="Cash App" href="https://cash.app/$${encodeURIComponent(p.cashapp)}/${amt}" target="_blank" rel="noopener">Cash App $${esc(p.cashapp)} · ${money(amount)}</a>`);
+  if (p.zelle) out.push(`<div class="card flex" style="margin:8px 0"><div class="grow"><div class="name">Zelle</div><div class="sub">${esc(p.zelle)} · send ${money(amount)} from your bank app</div></div><button type="button" class="btn soft small" data-act="copyText" data-text="${esc(p.zelle)}" data-paymethod="Zelle">Copy</button></div>`);
+  return out.join('') || `<p class="hint">${esc(personName(rid))} hasn't added Venmo, Cash App or Zelle yet. Pay another way (cash, check…) and note it below.</p>`;
+}
+// Pay one or more sitter-weeks to one person in one payment.
+function paySheetGroup(pairs, rid) {
+  const items = pairs.map(p => pairSummary(p.mid, p.fid, p.key)), total = round2(sum(items, s => s.amount));
+  const many = items.length > 1, rname = personName(rid), wks = [...new Set(items.map(s => s.key))].map(k => fmtDate(parseDT(k), { month:'short', day:'numeric' })).join(', ');
+  const note = `Little Hours · ${famName(items[0].fid)} · ${many ? items.map(s => sitterName(s.mid)).join(', ') + ' · ' : ''}week of ${wks}`;
+  openSheet(`<h2>Pay ${esc(rname)} 💸</h2>
+    <div class="list">${items.map(s => `<div class="row"><div class="grow"><div class="name">${esc(sitterName(s.mid))}</div><div class="sub">${esc(famName(s.fid))} · week of ${fmtDate(parseDT(s.key), { month:'short', day:'numeric' })} · ${fmtH(s.hours)}</div></div><div class="right name">${money(s.amount)}</div></div>`).join('')}
+      ${many ? `<div class="row"><div class="grow name">Total · one payment</div><div class="right name">${money(total)}</div></div>` : ''}</div>
+    <h3 style="margin-left:0">1. Send ${money(total)} to ${esc(rname)}</h3>
+    ${payButtons(rid, total, note)}
+    <h3 style="margin-left:0">2. Then mark it paid</h3>
+    <label>How did you pay?<input name="method" maxlength="100" placeholder="Venmo, Cash App, Zelle, cash…"></label>
+    <p class="hint">${esc(rname)} will be asked to confirm they got it${many ? ` (${money(total)} for ${items.length} people)` : ''}.</p>
+    ${sheetActions({ save: many ? `Mark all ${items.length} paid` : 'Mark paid' })}`, {
     async save(fd) {
-      const note = (fd.note || '').trim();
-      await store.commit([{ op:'set', path: weekPath(mid, fid, key), data: { memberId: mid, familyId: fid, weekKey: key, status:'paid', hours: round2(s.hours), amount: s.amount,
-        paidAt: Date.now(), paidBy: myName(), paidNote: note, comment:'', respondedAt: null,
-        log: [...((s.w || st.allWeeks.find(w => w.id === weekId(mid, fid, key)))?.log || []), { t: Date.now(), by: myName(), a:'paid', note, amount: s.amount }] } }]);
-      notify('paid', weekPath(mid, fid, key));
-      toast(`${sitterName(mid)} marked paid 💸`);
+      const how = (fd.method || '').trim().slice(0, 100), groupId = many ? store.newId() : null, now = Date.now(), ops = [], paths = [];
+      for (const s of items) {
+        const prev = s.w || (st.allWeeks || []).find(w => w.id === weekId(s.mid, s.fid, s.key)), path = weekPath(s.mid, s.fid, s.key), other = rid !== s.mid;
+        paths.push(path);
+        ops.push({ op:'set', path, data: { memberId: s.mid, familyId: s.fid, weekKey: s.key, status:'paid', hours: round2(s.hours), amount: s.amount,
+          paidAt: now, paidBy: myName(), paidNote: how, paidTo: other ? rid : null, paidToName: rname, groupId, groupTotal: many ? total : null, groupCount: items.length,
+          memberName: sitterName(s.mid), familyName: famName(s.fid), comment:'', respondedAt: null,
+          log: [...(prev?.log || []), { t: now, by: myName(), a:'paid', note: how, amount: s.amount, ...(other ? { to: rname } : {}), ...(many ? { group: total } : {}) }] } });
+      }
+      await store.commit(ops);
+      notify('paid', paths[0], paths);
+      toast(many ? `${items.length} weeks marked paid 💸` : `${sitterName(items[0].mid)} marked paid 💸`);
     }
   });
 }
+function paySheet(mid, fid) { paySheetGroup([{ mid, fid, key: dIn(curWk) }], receiverOf(mid)); }
+// Parent's "pay this week" card: one button per person receiving money, totalling everyone they collect for.
+function payTogetherCard(rows) {
+  rows = rows.filter(s => owing(s) && s.amount > 0);
+  if (!rows.length) return '';
+  const groups = {};
+  for (const s of rows) (groups[receiverOf(s.mid)] ||= []).push(s);
+  const g = Object.entries(groups), total = sum(rows, s => s.amount);
+  return `<div class="card"><div class="flex"><div class="grow name">💸 Pay this week</div><div class="name">${money(total)}</div></div>`
+    + g.map(([rid, list]) => `<div class="flex" style="margin-top:10px"><div class="grow"><div class="name">${esc(personName(rid))} · ${money(sum(list, s => s.amount))}</div>
+      <div class="sub">${list.length > 1 || list[0].mid !== rid ? 'One payment for ' + esc(list.map(s => sitterName(s.mid)).join(', ')) : esc(fmtH(list[0].hours))}</div></div>
+      <button class="btn primary small" data-act="payGroup" data-id="${rid}">Pay</button></div>`).join('')
+    + `<p class="hint" style="margin-bottom:0">${g.length === 1 && rows.length > 1 ? 'Everyone above is paid to one account, so it\'s a single payment. ' : ''}To pay just one person, tap their name below.</p></div>`;
+}
+// Weeks someone confirms because the money was sent to them (their own, or people they collect for).
+const confirmerOf = w => w.paidTo || w.memberId;
+function toMeGroups() {
+  const me = st.profile.memberId, seen = new Map();
+  for (const w of [...(st.toMe || []), ...st.weeks.filter(w => w.memberId === me && w.groupId)]) seen.set(w.id, w);
+  const groups = {};
+  for (const w of seen.values()) if (confirmerOf(w) === me && ['paid', 'accepted'].includes(w.status)) (groups[w.groupId || w.id] ||= []).push(w);
+  return Object.entries(groups).map(([id, ws]) => ({ id, ws, status: ws.every(w => w.status === 'accepted') ? 'accepted' : 'paid', t: Math.max(...ws.map(w => w.respondedAt || w.paidAt || 0)) }))
+    .filter(g => g.status === 'paid' || Date.now() - g.t < 14 * 864e5).sort((a, b) => b.t - a.t);
+}
+function toMeCard() {
+  const me = st.profile.memberId;
+  const gs = toMeGroups().filter(g => g.ws.length > 1 || g.ws[0].memberId !== me);   // just your own single week is handled on the week itself
+  if (!gs.length) return '';
+  return '<h3>💸 Payments to you</h3>' + gs.map(g => {
+    const total = round2(sum(g.ws, w => w.amount)), w0 = g.ws[0];
+    return `<div class="card"><div class="flex"><div class="grow"><div class="name">${esc(w0.familyName || famName(w0.familyId))} sent you ${money(total)}</div>
+      <div class="sub">For ${esc(g.ws.map(w => (w.memberId === me ? 'you' : w.memberName || sitterName(w.memberId)) + ' ' + money(w.amount)).join(', '))} · week of ${fmtDate(parseDT(w0.weekKey), { month:'short', day:'numeric' })}${w0.paidNote ? ' · ' + esc(w0.paidNote) : ''}</div></div>
+      <span class="badge ${g.status === 'accepted' ? 'ok' : 'info'}">${g.status === 'accepted' ? 'Confirmed ✓' : 'Please confirm'}</span></div>
+      ${g.status === 'paid' ? `<p class="hint">Did you get ${money(total)}?</p><div class="btnrow"><button class="btn primary" data-act="groupAccept" data-id="${g.id}">Yes, got it ✓</button><button class="btn pink" data-act="groupDispute" data-id="${g.id}">Send back</button></div>`
+        : `<div class="btnrow"><button class="btn small" data-act="groupUnconfirm" data-id="${g.id}">Undo confirm</button></div>`}</div>`;
+  }).join('');
+}
+async function groupRespond(id, status, comment) {
+  const g = toMeGroups().find(x => x.id === id); if (!g) return;
+  const now = Date.now(), a = status === 'accepted' ? 'accepted' : status === 'disputed' ? 'disputed' : 'unconfirmed';
+  const ops = g.ws.map(w => ({ op:'update', path: `${B()}/weeks/${w.id}`, data: { status, respondedAt: now, ...(status === 'disputed' ? { comment } : {}),
+    log: [...(w.log || []), { t: now, by: myName(), a, ...(comment ? { note: comment } : {}) }] } }));
+  try { await store.commit(ops); notify('reply', ops[0].path, ops.map(o => o.path)); toast(status === 'accepted' ? 'Confirmed. Thanks! 💜' : status === 'disputed' ? 'Sent back' : 'Confirmation taken back'); }
+  catch (e) { onErr(e); }
+}
+// Save someone's payout details (and who their pay goes to), keeping a record of every change.
+function payoutOp(mid, name, vals) {
+  const old = payout(mid), next = { venmo: cleanVenmo(vals.venmo), cashapp: cleanCash(vals.cashapp), zelle: cleanZelle(vals.zelle), payTo: vals.payTo === undefined ? (old.payTo || null) : (vals.payTo || null) };
+  const show = { venmo: v => v ? '@' + v : 'none', cashapp: v => v ? '$' + v : 'none', zelle: v => v || 'none', payTo: v => v ? personName(v) : 'themselves' };
+  const label = { venmo: 'Venmo', cashapp: 'Cash App', zelle: 'Zelle', payTo: 'Pay goes to' };
+  const changes = Object.keys(next).filter(k => (old[k] || null) !== (next[k] || null)).map(k => `${label[k]}: ${show[k](old[k] || null)} → ${show[k](next[k])}`);
+  if (!changes.length && old.name === name) return null;
+  return { op:'set', path: `${B()}/payouts/${mid}`, data: { name, ...next, updatedAt: Date.now(),
+    history: [...(old.history || []), ...(changes.length ? [{ t: Date.now(), by: myName(), uid: st.user.uid, change: changes.join(' · ') }] : [])] }, changed: changes.length > 0 };
+}
+const payoutFields = (p = {}) => `<label>Venmo username<input name="venmo" maxlength="41" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username" value="${p.venmo ? '@' + esc(p.venmo) : ''}"></label>
+  <label>Cash App $cashtag<input name="cashapp" maxlength="41" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="$cashtag" value="${p.cashapp ? '$' + esc(p.cashapp) : ''}"></label>
+  <label>Zelle email or phone<input name="zelle" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(p.zelle)}"></label>`;
 
 function disputeSheet(fid) {
   const mid = st.profile.memberId, key = dIn(curWk), s = pairSummary(mid, fid, key);
@@ -996,6 +1099,12 @@ function memberSheet(id, role, presetFid) {
       <p class="hint">For a sitter's mom, dad or guardian. They can see these sitters' hours and payments (but can't change anything), and get notified when hours are added or a week is paid.</p>
     </div>
     <div data-for="admin" ${role === 'admin' ? '' : 'hidden'}><p class="hint">Admins can see everything, set up families, and assign sitters.</p></div>
+    <div data-notfor="payer" ${role === 'payer' ? 'hidden' : ''}>
+      <h3 style="margin-left:0">💳 Getting paid</h3>
+      ${payoutFields(m ? payout(m.id) : {})}
+      <label>Their pay goes to<select name="payTo"><option value="">Themselves</option>${st.members.filter(x => x.active && x.id !== m?.id && x.role !== 'payer').sort(byName).map(x => `<option value="${x.id}" ${m && payout(m.id).payTo === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <p class="hint">For younger sitters without their own account, send their pay to a parent or older sibling. Parents can then pay everyone in one payment, and that person confirms it.</p>
+    </div>
     <h3 style="margin-left:0">🔔 Notifications</h3>
     <label class="check"><input type="checkbox" name="notify" ${m?.notifyOff ? '' : 'checked'}> Send notifications to this person</label>
     ${fams.length ? `<label style="margin:10px 0 4px">Get updates for these families</label>` + fams.map(f => `<label class="check" style="margin-top:6px"><input type="checkbox" name="follow_${f.id}" ${(m?.follow || []).includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') : ''}
@@ -1023,6 +1132,9 @@ function memberSheet(id, role, presetFid) {
       const watchIds = r === 'watcher' ? allSitters.filter(s => fd['watch_' + s.id]).map(s => s.id) : null;
       if (r === 'watcher' && !watchIds.length) { alert('Tick the sitter (or sitters) they are the parent of.'); return false; }
       const follow = fams.filter(f => fd['follow_' + f.id]).map(f => f.id), notifyOff = !fd.notify;
+      const pOp = r === 'payer' ? null : payoutOp(mid, name, { venmo: fd.venmo, cashapp: fd.cashapp, zelle: fd.zelle, payTo: fd.payTo || null });
+      if (pOp) ops.push(pOp);
+      const afterSave = () => { if (pOp?.changed) notify('payout', pOp.path); };
       const rate = r === 'sitter' ? round2(Math.max(0, num(fd.rate))) : (m?.rate || 0);
       const kind = r === 'sitter' ? (KINDS.includes(fd.kind) ? fd.kind : 'Babysitter') : null;
       for (const f of st.families) {   // keep sitter ↔ family assignments in sync
@@ -1037,12 +1149,12 @@ function memberSheet(id, role, presetFid) {
         ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds, follow, notifyOff } });
         if (m.uid && (r !== m.role || fid !== (m.familyId ?? null) || JSON.stringify(watchIds) !== JSON.stringify(m.watchIds ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid, watchIds } });
         if (!m.uid && m.invite) ops.push(...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, m.invite, m.email));
-        await store.commit(ops); toast('Saved'); return;
+        await store.commit(ops); afterSave(); toast('Saved'); return;
       }
       const code = inviteCode();
       ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, follow, notifyOff, createdAt: Date.now() } },
                ...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, code));
-      await store.commit(ops);
+      await store.commit(ops); afterSave();
       return () => inviteSheet({ id: mid, name, role: r, kind, email, invite: code });
     },
     async reinvite() {
@@ -1121,6 +1233,11 @@ const FORMS = {
     if ((fd.pw || '').length < 6) throw new Error('Password must be at least 6 characters.');
     await (authMode === 'signup' ? store.signUp(email, fd.pw) : store.signIn(email, fd.pw));
   },
+  async payout(fd) {
+    const mid = st.profile.memberId, o = payoutOp(mid, myName(), fd);
+    if (!o) { toast('Saved'); return; }
+    await store.commit([o]); if (o.changed) notify('payout', o.path); toast('Saved 💳');
+  },
   async join(fd) {
     const code = (fd.code || '').trim().toUpperCase();
     if (!code) throw new Error('Type the invite code first.');
@@ -1154,6 +1271,21 @@ const ACT = {
   addEntry(_, el) { entrySheet(null, el.dataset.mid, el.dataset.fid); },
   editEntry(id) { entrySheet(id); },
   markPaid(_, el) { paySheet(el.dataset.mid, el.dataset.fid); },
+  payGroup(rid) {
+    const key = dIn(curWk), fid = st.families[0]?.id;
+    const pairs = (st.families[0]?.sitterIds || []).concat(st.entries.filter(e => e.familyId === fid && e.weekKey === key).map(e => e.memberId))
+      .filter((m, i, a) => a.indexOf(m) === i).map(mid => pairSummary(mid, fid, key)).filter(s => owing(s) && s.amount > 0 && receiverOf(s.mid) === rid);
+    if (pairs.length) paySheetGroup(pairs.map(s => ({ mid: s.mid, fid: s.fid, key: s.key })), rid);
+  },
+  copyText(_, el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied'), () => toast(el.dataset.text)); },
+  groupAccept(id) { groupRespond(id, 'accepted'); },
+  groupUnconfirm(id) { groupRespond(id, 'paid'); },
+  groupDispute(id) {
+    openSheet(`<h2>Send back ↩️</h2><p class="muted" style="margin:0">Tell them what's wrong with this payment.</p>
+      <label>Comment<input name="comment" required maxlength="300" placeholder="e.g. I only got $300"></label>${sheetActions({ save: 'Send back' })}`, {
+      async save(fd) { const c = (fd.comment || '').trim(); if (!c) return false; await groupRespond(id, 'disputed', c); }
+    });
+  },
   async undoPaid(_, el) {
     if (!confirm('Undo this payment? The week goes back to Not paid.')) return;
     const key = dIn(curWk), path = weekPath(el.dataset.mid, el.dataset.fid, key), s = pairSummary(el.dataset.mid, el.dataset.fid, key);
@@ -1205,6 +1337,8 @@ const ACT = {
   resetDemo() { if (confirm('Erase all demo accounts and data on this device?')) store.reset(); }
 };
 document.addEventListener('click', e => {
+  const pm = e.target.closest('[data-paymethod]');
+  if (pm && sheetForm.elements.method && !sheetForm.elements.method.value) sheetForm.elements.method.value = pm.dataset.paymethod;
   const t = e.target.closest('[data-tab]');
   if (t) { if (sheet.open) sheet.close(); st.tab = t.dataset.tab; st.detail = null; render(); scrollTo(0, 0); return; }
   const b = e.target.closest('[data-act]');
@@ -1223,7 +1357,7 @@ sheetForm.addEventListener('input', e => {
   const k = sheetForm.dataset.kind, t = e.target;
   if (k === 'entry') updatePreview();
   if (k === 'family' && t.name === 'add' && sheetForm.elements.addRate) sheetForm.elements.addRate.value = member(t.value)?.rate ?? '';
-  if (k === 'member' && t.name === 'role') sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value);
+  if (k === 'member' && t.name === 'role') { sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value); sheetForm.querySelectorAll('[data-notfor]').forEach(d => d.hidden = d.dataset.notfor === t.value); }
   if (k === 'member' && t.name === 'fid') sheetForm.querySelector('[data-newfam]').hidden = t.value !== 'new';
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !sheet.open) render(); });
