@@ -339,9 +339,13 @@ function subscribeBiz() {
     if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
-  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], got: {}, detail: null });
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], got: {}, detail: null });
   const p = st.profile; if (!p) return;
-  const set = k => d => { st[k] = d; st.got[k] = true; render(); };
+  const set = k => d => {
+    if (k === 'entries') { st.deletedEntries = d.filter(x => x.deleted); d = d.filter(x => !x.deleted); }
+    if (k === 'weeks') { st.allWeeks = d; d = d.filter(x => x.status !== 'unpaid'); }
+    st[k] = d; st.got[k] = true; render();
+  };
   const C = c => `${B()}/${c}`;
   bizUnsubs.push(store.watchDoc(B(), d => {
     st.biz = d; if (curWk == null && d) curWk = wkOf(Date.now());
@@ -356,7 +360,11 @@ function subscribeBiz() {
   if (p.role === 'watcher') {   // a sitter's parent: read-only view of the sitters they're linked to
     const ids = p.watchIds || [], kids = {}, ent = {}, wks = {}, fams = {}, famSub = {};
     let mine = [];
-    const pub = () => { st.members = [...mine, ...Object.values(kids)]; st.entries = Object.values(ent).flat(); st.weeks = Object.values(wks).flat(); st.families = Object.values(fams); render(); };
+    const pub = () => {
+      const E = Object.values(ent).flat(), Wk = Object.values(wks).flat();
+      Object.assign(st, { members: [...mine, ...Object.values(kids)], entries: E.filter(x => !x.deleted), deletedEntries: E.filter(x => x.deleted), weeks: Wk.filter(x => x.status !== 'unpaid'), allWeeks: Wk, families: Object.values(fams) });
+      render();
+    };
     const needFams = () => { for (const fid of new Set([...st.entries, ...st.weeks].map(x => x.familyId))) if (fid && !famSub[fid]) {
       famSub[fid] = true; bizUnsubs.push(store.watchDoc(`${C('families')}/${fid}`, d => { if (d) fams[fid] = d; else delete fams[fid]; pub(); }, () => {})); } };
     st.got.families = true;
@@ -484,7 +492,8 @@ function entriesList(s, canEdit) {
 function logList(w) {
   if (!w?.log?.length) return '';
   const txt = l => l.a === 'paid' ? `💸 Marked paid by ${esc(l.by)}${l.note ? ` (${esc(l.note)})` : ''}${l.amount != null ? ` · ${money(l.amount)}` : ''}`
-    : l.a === 'accepted' ? `✅ Confirmed by ${esc(l.by)}` : `↩️ Sent back by ${esc(l.by)}: “${esc(l.note)}”`;
+    : l.a === 'accepted' ? `✅ Confirmed by ${esc(l.by)}` : l.a === 'unpaid' ? `⏪ Payment undone by ${esc(l.by)}` : l.a === 'unconfirmed' ? `⏪ Confirmation taken back by ${esc(l.by)}`
+    : `↩️ Sent back by ${esc(l.by)}: “${esc(l.note)}”`;
   return `<div style="margin-top:10px">` + [...w.log].reverse().map(l => `<div class="log">${fmtWhen(l.t)} · ${txt(l)}</div>`).join('') + '</div>';
 }
 
@@ -504,6 +513,8 @@ function pairBlock(mid, fid) {
   if (canPay) {
     if (s.es.length && (!s.w || s.w.status === 'disputed')) h += `<div class="btnrow"><button class="btn primary" data-act="markPaid" ${d}>${s.w ? 'Mark paid again' : '💸 Mark week paid'}</button></div>`;
     else if (s.w) h += `<div class="btnrow"><button class="btn small" data-act="undoPaid" ${d}>Undo paid</button></div>`;
+  } else if (isSitter() && s.w?.status === 'accepted') {
+    h += `<p class="hint">Confirmed by mistake?</p><div class="btnrow"><button class="btn small" data-act="unconfirm" ${d}>Undo confirm</button></div>`;
   } else if (isSitter() && s.w?.status === 'paid') {
     h += `<p class="hint">Did you get the right amount?</p><div class="btnrow"><button class="btn primary" data-act="accept" ${d}>Yes, accept ✓</button><button class="btn pink" data-act="dispute" ${d}>Send back</button></div>`;
   }
@@ -703,19 +714,30 @@ function activityEvents() {
   const who = mid => isSitter() && mid === me ? 'You' : sitterName(mid);
   const whom = mid => isSitter() && mid === me ? 'you' : sitterName(mid);
   const by = uid => uid === st.user.uid ? 'you' : st.members.find(m => m.uid === uid)?.name;
-  for (const e of st.entries) {
+  const span = x => `${fmtDate(parseDT(x.date), { weekday:'short', month:'short', day:'numeric' })} ${fmtHM(x.start)} – ${fmtHM(x.end)}`;
+  for (const e of [...st.entries, ...(st.deletedEntries || [])]) {
     const sub = `${fmtDate(parseDT(e.date), { weekday:'short', month:'short', day:'numeric' })} · ${fmtHM(e.start)} – ${fmtHM(e.end)} · ${money(entryAmt(e))}`;
     const sitterUid = member(e.memberId)?.uid, maker = e.createdBy && e.createdBy !== sitterUid ? by(e.createdBy) : null;
     if (e.createdAt) ev.push({ t: e.createdAt, icon: '🕒', mid: e.memberId, fid: e.familyId,
       title: `${who(e.memberId)} added ${fmtH(entryHours(e))} at ${famName(e.familyId)}`, sub: sub + (maker ? ` · added by ${maker}` : '') + (e.note ? ` · ${e.note}` : '') });
-    if (e.updatedAt && e.createdAt && e.updatedAt - e.createdAt > 60000) ev.push({ t: e.updatedAt, icon: '✏️', mid: e.memberId, fid: e.familyId,
-      title: `${isSitter() && e.memberId === me ? 'Your' : sitterName(e.memberId) + "'s"} hours at ${famName(e.familyId)} were changed`, sub });
+    const yours = `${isSitter() && e.memberId === me ? 'Your' : sitterName(e.memberId) + "'s"} hours at ${famName(e.familyId)}`;
+    if (e.history?.length) e.history.forEach((x, i) => {
+      const after = e.history[i + 1]?.from || e;
+      ev.push({ t: x.t, icon: '✏️', mid: e.memberId, fid: e.familyId, title: `${yours} were changed`,
+        sub: `Was ${span(x.from)} · ${money(entryAmt(x.from))} → now ${span(after)} · ${money(entryAmt(after))}${x.by ? ` · by ${x.by}` : ''}` });
+    });
+    else if (e.updatedAt && e.createdAt && e.updatedAt - e.createdAt > 60000) ev.push({ t: e.updatedAt, icon: '✏️', mid: e.memberId, fid: e.familyId, title: `${yours} were changed`, sub });
+    if (e.deleted) ev.push({ t: e.deletedAt, icon: '🗑️', mid: e.memberId, fid: e.familyId,
+      title: who(e.memberId) === "You" ? `You deleted hours at ${famName(e.familyId)}` : `${sitterName(e.memberId)}'s hours at ${famName(e.familyId)} were deleted`,
+      sub: `${span(e)} · ${fmtH(entryHours(e))} · ${money(entryAmt(e))}${e.deletedBy ? ` · by ${e.deletedBy}` : ''}` });
   }
-  for (const w of st.weeks) for (const l of w.log || []) {
+  for (const w of st.allWeeks || st.weeks) for (const l of w.log || []) {
     const wk = `Week of ${fmtDate(parseDT(w.weekKey), { month:'short', day:'numeric' })}`, f = famName(w.familyId);
     const base = { t: l.t, mid: w.memberId, fid: w.familyId };
     if (l.a === 'paid') ev.push({ ...base, icon: '💸', title: `${f} paid ${whom(w.memberId)} ${money(l.amount ?? w.amount)}`, sub: wk + (l.by ? ` · by ${l.by}` : '') + (l.note ? ` · ${l.note}` : '') });
     else if (l.a === 'accepted') ev.push({ ...base, icon: '✅', title: `${who(w.memberId)} confirmed the payment from ${f}`, sub: wk });
+    else if (l.a === 'unpaid') ev.push({ ...base, icon: '⏪', title: `${f} undid the payment to ${whom(w.memberId)}${l.amount != null ? ' (' + money(l.amount) + ')' : ''}`, sub: wk + (l.by ? ` · by ${l.by}` : '') });
+    else if (l.a === 'unconfirmed') ev.push({ ...base, icon: '⏪', title: `${who(w.memberId)} took back the confirmation for ${f}`, sub: wk });
     else if (l.a === 'disputed') ev.push({ ...base, icon: '↩️', title: `${who(w.memberId)} sent back the payment from ${f}`, sub: wk + (l.note ? ` · "${l.note}"` : '') });
   }
   return ev.filter(x => x.t).sort((a, b) => b.t - a.t);
@@ -846,7 +868,12 @@ function entrySheet(id, mid, fid) {
       if (!admin && (isLocked(mid, fd.fid, weekKey) || (e && isLocked(mid, e.familyId, e.weekKey)))) { alert("That week has already been paid, so it can't be changed. Use Send back on that week instead."); return false; }
       const rate = admin ? round2(num(fd.rate)) : e ? e.rate : rateFor(mid, fd.fid);
       const data = { memberId: mid, familyId: fd.fid, date: fd.date, start: fd.start, end: fd.end, rate, note: (fd.note || '').trim().slice(0, 200), weekKey,
-        createdBy: e?.createdBy ?? st.user.uid, createdAt: e?.createdAt ?? Date.now(), updatedAt: Date.now() };
+        createdBy: e?.createdBy ?? st.user.uid, createdAt: e?.createdAt ?? Date.now(), updatedAt: Date.now(), history: e?.history || [] };
+      if (e) {   // audit trail: remember what it was before this change
+        const keys = ['date', 'start', 'end', 'rate', 'note', 'familyId'];
+        if (!keys.some(k => e[k] !== data[k])) return;
+        data.history = [...data.history, { t: Date.now(), by: myName(), uid: st.user.uid, from: Object.fromEntries(keys.map(k => [k, e[k] ?? null])) }];
+      }
       const path = `${B()}/entries/${e?.id ?? store.newId()}`;
       await store.commit([{ op:'set', path, data }]);
       if (!e) notify('hours', path);
@@ -857,8 +884,10 @@ function entrySheet(id, mid, fid) {
     },
     async delete() {
       if (!admin && isLocked(mid, e.familyId, e.weekKey)) { alert('That week has already been paid.'); return false; }
-      if (!confirm('Delete these hours?')) return false;
-      await store.commit([{ op:'delete', path:`${B()}/entries/${e.id}` }]); toast('Deleted');
+      if (!confirm('Delete these hours? They stay listed in Activity as deleted.')) return false;
+      const path = `${B()}/entries/${e.id}`;
+      await store.commit([{ op:'update', path, data: { deleted: true, deletedAt: Date.now(), deletedBy: myName(), deletedUid: st.user.uid } }]);
+      notify('deleted', path); toast('Deleted');
     }
   }, 'entry');
   updatePreview();
@@ -881,7 +910,7 @@ function paySheet(mid, fid) {
       const note = (fd.note || '').trim();
       await store.commit([{ op:'set', path: weekPath(mid, fid, key), data: { memberId: mid, familyId: fid, weekKey: key, status:'paid', hours: round2(s.hours), amount: s.amount,
         paidAt: Date.now(), paidBy: myName(), paidNote: note, comment:'', respondedAt: null,
-        log: [...(s.w?.log || []), { t: Date.now(), by: myName(), a:'paid', note, amount: s.amount }] } }]);
+        log: [...((s.w || st.allWeeks.find(w => w.id === weekId(mid, fid, key)))?.log || []), { t: Date.now(), by: myName(), a:'paid', note, amount: s.amount }] } }]);
       notify('paid', weekPath(mid, fid, key));
       toast(`${sitterName(mid)} marked paid 💸`);
     }
@@ -1127,8 +1156,11 @@ const ACT = {
   markPaid(_, el) { paySheet(el.dataset.mid, el.dataset.fid); },
   async undoPaid(_, el) {
     if (!confirm('Undo this payment? The week goes back to Not paid.')) return;
-    const path = weekPath(el.dataset.mid, el.dataset.fid, dIn(curWk));
-    try { await store.commit([{ op:'delete', path }]); notify('unpaid', path); } catch (e) { onErr(e); }
+    const key = dIn(curWk), path = weekPath(el.dataset.mid, el.dataset.fid, key), s = pairSummary(el.dataset.mid, el.dataset.fid, key);
+    try {
+      await store.commit([{ op:'update', path, data: { status: 'unpaid', log: [...(s.w?.log || []), { t: Date.now(), by: myName(), a:'unpaid', amount: s.w?.amount ?? null }] } }]);
+      notify('unpaid', path); toast('Payment undone');
+    } catch (e) { onErr(e); }
   },
   async accept(_, el) {
     const mid = st.profile.memberId, fid = el.dataset.fid, key = dIn(curWk), s = pairSummary(mid, fid, key);
@@ -1140,6 +1172,13 @@ const ACT = {
     } catch (e) { onErr(e); }
   },
   dispute(_, el) { disputeSheet(el.dataset.fid); },
+  async unconfirm(_, el) {
+    const mid = st.profile.memberId, fid = el.dataset.fid, key = dIn(curWk), s = pairSummary(mid, fid, key), path = weekPath(mid, fid, key);
+    try {
+      await store.commit([{ op:'update', path, data: { status:'paid', respondedAt: Date.now(), log: [...(s.w.log || []), { t: Date.now(), by: myName(), a:'unconfirmed' }] } }]);
+      notify('reply', path); toast('Confirmation taken back. You can accept it or send it back.');
+    } catch (e) { onErr(e); }
+  },
   enablePush() { enablePush(); },
   pushLater() { LS.setItem('lh.pushAsked', '1'); render(); },
   testPush() { testPush(); },

@@ -140,17 +140,13 @@ async function handleNotify(env, body) {
   const B = `businesses/${me.bizId}`;
   const path = String(body.path || '');
   if (!path.startsWith(B + '/entries/') && !path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
-  // "unpaid" is sent after the week was deleted, so its details come from the week id: memberId_familyId_weekKey.
-  let doc;
-  if (body.kind === 'unpaid') {
-    if (!path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
-    if (await fsGet(env, path)) return [409, { error: 'still paid' }];
+  // Undone weeks are kept with status "unpaid". (Older app versions deleted the week; then its details come from the id.)
+  let doc = await fsGet(env, path);
+  if (!doc && body.kind === 'unpaid' && path.startsWith(B + '/weeks/')) {
     const [memberId, familyId, weekKey] = path.split('/').pop().split('_');
-    doc = { memberId, familyId, weekKey };
-  } else {
-    doc = await fsGet(env, path);
-    if (!doc) return [404, { error: 'not found' }];
+    doc = { memberId, familyId, weekKey, status: 'unpaid' };
   }
+  if (!doc) return [404, { error: 'not found' }];
   const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
   const fam = await fsGet(env, `${B}/families/${doc.familyId}`);
   if (fam?.muted) return [200, { sent: 0, muted: true }];   // admin switched this family's notifications off
@@ -172,19 +168,27 @@ async function handleNotify(env, body) {
     const h = hoursOf(doc);
     jobs = [[[...parents, ...admins, ...watchers], m(`${sitterName} added hours 🕒`, `${fmtH(h)} on ${fmtDay(doc.date)} · ${money(h * doc.rate)}${doc.note ? ' · ' + doc.note : ''}`)],
             [followers, m(`${sitterName} added hours at ${famName} 🕒`, `${fmtH(h)} on ${fmtDay(doc.date)}`)]];
+  } else if (body.kind === 'deleted' && path.includes('/entries/')) {
+    if (!doc.deleted) return [409, { error: 'not deleted' }];
+    if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
+    const h = hoursOf(doc);
+    jobs = [[[sitter, ...parents, ...admins, ...watchers].filter(Boolean), m(`${sitterName}'s hours were deleted 🗑️`, `${fmtH(h)} on ${fmtDay(doc.date)} · ${money(h * doc.rate)}${doc.deletedBy ? ' · by ' + doc.deletedBy : ''}`)],
+            [followers, m(`${sitterName}'s hours at ${famName} were deleted 🗑️`, `${fmtH(h)} on ${fmtDay(doc.date)}`)]];
   } else if (body.kind === 'paid' && path.includes('/weeks/')) {
     if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
     jobs = [[[sitter].filter(Boolean), m(`${famName} paid you 💸`, `${money(doc.amount)} for the week of ${week}. Tap to confirm or send back.`)],
             [watchers, m(`${famName} paid ${sitterName} 💸`, `${money(doc.amount)} for the week of ${week}.`)],
             [followers, m(`${famName} paid ${sitterName} 💸`, `Week of ${week}.`)]];
-  } else if (body.kind === 'unpaid') {
+  } else if (body.kind === 'unpaid' && path.includes('/weeks/')) {
+    if (doc.status !== 'unpaid') return [409, { error: 'still paid' }];
     if (!isTheParent && !isAdmin) return [403, { error: 'not yours' }];
     jobs = [[[sitter].filter(Boolean), m(`${famName} undid a payment ↩️`, `Week of ${week} is back to not paid.`)],
             [[...watchers, ...followers], m(`${famName} undid ${sitterName}'s payment ↩️`, `Week of ${week} is back to not paid.`)]];
   } else if (body.kind === 'reply' && path.includes('/weeks/')) {
     if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
     const disputed = doc.status === 'disputed';
-    jobs = [[[...parents, ...admins], disputed ? m(`${sitterName} sent a payment back ↩️`, `Week of ${week}: "${doc.comment || ''}"`) : m(`${sitterName} confirmed payment ✅`, `${money(doc.amount)} for the week of ${week}.`)],
+    if (doc.status === 'paid') jobs = [[[...parents, ...admins, ...watchers, ...followers], m(`${sitterName} took back a confirmation ⏪`, `Week of ${week} with ${famName} is waiting for their OK again.`)]];
+    else jobs = [[[...parents, ...admins], disputed ? m(`${sitterName} sent a payment back ↩️`, `Week of ${week}: "${doc.comment || ''}"`) : m(`${sitterName} confirmed payment ✅`, `${money(doc.amount)} for the week of ${week}.`)],
             [[...watchers, ...followers], disputed ? m(`${sitterName} sent back a payment from ${famName} ↩️`, `Week of ${week}.`) : m(`${sitterName} confirmed payment from ${famName} ✅`, `Week of ${week}.`)]];
   } else return [400, { error: 'unknown kind' }];
 

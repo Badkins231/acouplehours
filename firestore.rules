@@ -25,7 +25,18 @@ service cloud.firestore {
     function memberAfter(b, m) { return getAfter(/databases/$(database)/documents/businesses/$(b)/members/$(m)).data; }
     function fam(b, f) { return get(/databases/$(database)/documents/businesses/$(b)/families/$(f)).data; }
     function weekDoc(b, d) { return /databases/$(database)/documents/businesses/$(b)/weeks/$(d.memberId + '_' + d.familyId + '_' + d.weekKey); }
-    function notLocked(b, d) { return !exists(weekDoc(b, d)) || get(weekDoc(b, d)).data.status == 'disputed'; }
+    function notLocked(b, d) { return !exists(weekDoc(b, d)) || get(weekDoc(b, d)).data.status in ['disputed', 'unpaid']; }
+    // Audit trail (money is involved): hours are never erased, only marked deleted; earlier versions
+    // of hours and every step of a week's payment log can be added to but never changed or removed.
+    function oldList(k) { return resource.data.get(k, []); }
+    function newList(k) { return request.resource.data.get(k, []); }
+    function keepsList(k) { return newList(k).size() >= oldList(k).size() && newList(k)[0:oldList(k).size()] == oldList(k); }
+    function keepsEntryTrail() {
+      return keepsList('history') && !resource.data.get('deleted', false)
+        && request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null)
+        && request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null);
+    }
+    function addsOneLogStep() { return keepsList('log') && newList('log').size() == oldList('log').size() + 1; }
     function validEntry(d) {
       return d.memberId is string && d.familyId is string && d.date is string && d.start is string && d.end is string
         && d.weekKey is string && d.rate is number && d.note is string && d.note.size() <= 200;
@@ -93,25 +104,26 @@ service cloud.firestore {
         allow create: if validEntry(request.resource.data) && (isAdmin(b) || (
           isSitter(b, request.resource.data.memberId) && notLocked(b, request.resource.data)
           && fam(b, request.resource.data.familyId).sitters[request.resource.data.memberId].rate == request.resource.data.rate));
-        allow update: if validEntry(request.resource.data) && (isAdmin(b) || (
+        allow update: if validEntry(request.resource.data) && keepsEntryTrail() && (isAdmin(b) || (
           isSitter(b, resource.data.memberId) && isSitter(b, request.resource.data.memberId)
           && request.resource.data.familyId == resource.data.familyId
           && request.resource.data.rate == resource.data.rate
           && notLocked(b, resource.data) && notLocked(b, request.resource.data)));
-        allow delete: if isAdmin(b) || (isSitter(b, resource.data.memberId) && notLocked(b, resource.data));
+        allow delete: if false;   // "Delete" marks hours as deleted instead (see keepsEntryTrail)
       }
 
       match /weeks/{w} {
         allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId);
         allow create: if isAdmin(b) || (isParentOf(b, request.resource.data.familyId) && request.resource.data.status == 'paid'
           && w == request.resource.data.memberId + '_' + request.resource.data.familyId + '_' + request.resource.data.weekKey);
-        allow update: if isAdmin(b)
+        allow update: if addsOneLogStep() && (isAdmin(b)
           || (isParentOf(b, resource.data.familyId) && request.resource.data.familyId == resource.data.familyId
-              && request.resource.data.memberId == resource.data.memberId && request.resource.data.status == 'paid')
-          || (isSitter(b, resource.data.memberId) && resource.data.status == 'paid'
-              && request.resource.data.status in ['accepted', 'disputed']
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'comment', 'respondedAt', 'log']));
-        allow delete: if isAdmin(b) || isParentOf(b, resource.data.familyId);
+              && request.resource.data.memberId == resource.data.memberId && request.resource.data.status in ['paid', 'unpaid'])
+          || (isSitter(b, resource.data.memberId)
+              && ((resource.data.status == 'paid' && request.resource.data.status in ['accepted', 'disputed'])
+                  || (resource.data.status == 'accepted' && request.resource.data.status in ['paid', 'disputed']))
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'comment', 'respondedAt', 'log'])));
+        allow delete: if false;   // "Undo paid" sets the week back to unpaid instead, keeping its log
       }
     }
   }

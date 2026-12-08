@@ -1,5 +1,5 @@
 // Offline support: try the network first (so updates show up), fall back to the cached copy.
-const CACHE = 'littlehours-v15';
+const CACHE = 'littlehours-v16';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './config.js'];
 
 self.addEventListener('install', e => {
