@@ -1,5 +1,4 @@
-
-      if (!how) { alert("Add how you paid (like Venmo or cash), so there's a record of it."); sheetForm.elements.method?.focus(); return false; }<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -923,7 +922,8 @@ function render() {
 /* ---------- bottom sheets ---------- */
 const sheet = $('#sheet'), sheetForm = $('#sheetForm');
 let sheetHandlers = {};
-function openSheet(html, handlers, kind = '') { sheetForm.innerHTML = html; sheetForm.dataset.kind = kind; sheetHandlers = handlers; sheet.showModal(); }
+function openSheet(html, handlers, kind = '') { sheetForm.innerHTML = html; sheetForm.dataset.kind = kind; sheetHandlers = handlers; sheet.showModal();
+  if (document.activeElement?.matches('input, textarea, select')) document.activeElement.blur(); }   // don't pop the keyboard up until someone taps a box
 sheetForm.addEventListener('submit', async e => {
   e.preventDefault();
   const act = e.submitter?.value || 'save';
@@ -1029,8 +1029,8 @@ function paySheetGroup(pairs, rid) {
     <h3 style="margin-left:0">1. Send ${money(total)} to ${esc(rname)}</h3>
     ${payButtons(rid, total, note)}
     <h3 style="margin-left:0">2. Then mark it paid</h3>
-    <label>How did you pay? <span style="font-weight:500">(required)</span><input name="method" required maxlength="100" list="payMethods" autocomplete="off" placeholder="Venmo, Cash App, Zelle, cash…"></label>
-    <datalist id="payMethods">${["Venmo", "Cash App", "Zelle", "Cash", "Check", "Apple Cash", "PayPal"].map(x => `<option value="${x}">`).join("")}</datalist>
+    <label>How did you pay? <span style="font-weight:500">(required)</span><input name="method" required maxlength="100" autocomplete="off" placeholder="Tap one below, or type it"></label>
+    <div class="btnrow" style="flex-wrap:wrap;margin-top:6px">${["Venmo", "Cash App", "Zelle", "Cash", "Check"].map(x => `<button type="button" class="btn soft small" data-act="pickMethod" data-id="${x}" style="margin:0">${x}</button>`).join("")}</div>
     <p class="hint">${esc(rname)} will be asked to confirm they got it${many ? ` (${money(total)} for ${items.length} people)` : ''}.</p>
     ${sheetActions({ save: many ? `Mark all ${items.length} paid` : 'Mark paid' })}`, {
     async save(fd) {
@@ -1376,6 +1376,7 @@ const ACT = {
   downloadRecords() { downloadRecords(); },
   setTheme(t) { setTheme(t); },
   clearTest() { clearTest(); },
+  pickMethod(v) { const i = sheetForm.elements.method; if (i) { i.value = v; i.setCustomValidity(''); } },
   goLive() { goLive(); },
   async resetFor(id) {
     const m = member(id), e = m && (m.joinedEmail || m.email); if (!e) return;
