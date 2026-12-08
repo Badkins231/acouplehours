@@ -1,4 +1,5 @@
-<!DOCTYPE html>
+
+      if (!how) { alert("Add how you paid (like Venmo or cash), so there's a record of it."); sheetForm.elements.method?.focus(); return false; }<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -1028,11 +1029,13 @@ function paySheetGroup(pairs, rid) {
     <h3 style="margin-left:0">1. Send ${money(total)} to ${esc(rname)}</h3>
     ${payButtons(rid, total, note)}
     <h3 style="margin-left:0">2. Then mark it paid</h3>
-    <label>How did you pay?<input name="method" maxlength="100" placeholder="Venmo, Cash App, Zelle, cash…"></label>
+    <label>How did you pay? <span style="font-weight:500">(required)</span><input name="method" required maxlength="100" list="payMethods" autocomplete="off" placeholder="Venmo, Cash App, Zelle, cash…"></label>
+    <datalist id="payMethods">${["Venmo", "Cash App", "Zelle", "Cash", "Check", "Apple Cash", "PayPal"].map(x => `<option value="${x}">`).join("")}</datalist>
     <p class="hint">${esc(rname)} will be asked to confirm they got it${many ? ` (${money(total)} for ${items.length} people)` : ''}.</p>
     ${sheetActions({ save: many ? `Mark all ${items.length} paid` : 'Mark paid' })}`, {
     async save(fd) {
       const how = (fd.method || '').trim().slice(0, 100), groupId = many ? store.newId() : null, now = Date.now(), ops = [], paths = [];
+      if (!how) { alert("Add how you paid (like Venmo or cash), so there's a record of it."); sheetForm.elements.method?.focus(); return false; }
       for (const s of items) {
         const prev = s.w || (st.allWeeks || []).find(w => w.id === weekId(s.mid, s.fid, s.key)), path = weekPath(s.mid, s.fid, s.key), other = rid !== s.mid;
         paths.push(path);
