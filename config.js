@@ -12,6 +12,6 @@ window.HOURTRACK_FIREBASE = {
 
 // Notifications (see SETUP.md Part D). Paste the Cloudflare Worker address into url.
 window.LITTLEHOURS_PUSH = {
-  url: "",
+  url: "https://little-hours-push.mckhayden.workers.dev/",
   vapidKey: "BIQJWqCVRNvgT6Qa4bw3vwu-DtW_Xr-RdC1HtaAZDbA1kA8udiK67ziamQsl_1w8AB6MHuoy8EShga5y8FMeMM4"
 };
