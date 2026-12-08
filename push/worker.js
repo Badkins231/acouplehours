@@ -237,8 +237,6 @@ function group(docs, members) {
     watch: members.filter(x => x.role === 'watcher' && docs.some(d => (x.watchIds || []).includes(d.memberId))) };
 }
 
-// Someone's Venmo / Cash App / Zelle (or who their pay goes to) changed: tell admins and the parents who pay them,
-// so a swapped account can't go unnoticed.
 // An admin changes the email someone in their group signs in with (handy for kids' accounts).
 async function setEmail(env, uid, me, body) {
   if (me.role !== 'admin') return [403, { error: "Only admins can change someone's email." }];
@@ -265,6 +263,8 @@ async function setEmail(env, uid, me, body) {
   return [200, { ok: true }];
 }
 
+// Someone's Venmo / Cash App / Zelle (or who their pay goes to) changed: tell admins and the parents who pay them,
+// so a swapped account can't go unnoticed.
 async function payoutChanged(env, uid, me, B, path) {
   if (!path.startsWith(B + '/payouts/')) return [400, { error: 'bad path' }];
   const mid = path.split('/').pop(), p = await fsGet(env, path);
