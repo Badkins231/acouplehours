@@ -464,6 +464,8 @@ function checkEmailInvite() {
   store.get(`invitesByEmail/${normEmail(st.user.email)}`).then(d => { st.emailInv = d; }, () => { st.emailInv = null; })
     .finally(() => { st.checkingEmail = false; render(); });
 }
+// Creating a new group is only offered via the app link with ?new on the end.
+const NEW_GROUP = new URLSearchParams(location.search).has('new');
 function viewSetup() {
   checkEmailInvite();
   const inv = st.emailInv;
@@ -476,13 +478,13 @@ function viewSetup() {
     <label>Invite code<input name="code" autocapitalize="characters" autocomplete="off" maxlength="10" placeholder="e.g. K7P2QX" style="text-transform:uppercase;letter-spacing:.1em;font-weight:800"></label>
     <p class="formmsg" role="alert"></p>
     <button class="btn primary block">Join</button></form>
-  <form class="form card" data-form="create"><h2>✨ Set it up (admin)</h2><p class="muted" style="margin:0">Create the group, then add families and sitters and send them invite codes.</p>
+  ${!NEW_GROUP ? `<p class="muted center">No invite showing? Ask your admin to add you with <b>${esc(st.user.email)}</b>, then <button class="link" data-act="recheck">check again</button>.</p>` : `<form class="form card" data-form="create"><h2>✨ Set it up (admin)</h2><p class="muted" style="margin:0">Create the group, then add families and sitters and send them invite codes.</p>
     <label>Group name<input name="biz" maxlength="60" placeholder="e.g. Rivera Family or Sunny Sitters"></label>
     <label>Your name<input name="name" maxlength="60"></label>
     <div class="two"><label>Week starts<select name="ws">${DAYS.map((d, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
     <label>Currency<select name="cur">${CURRENCIES.map(c => `<option>${c}</option>`).join('')}</select></label></div>
     <p class="formmsg" role="alert"></p>
-    <button class="btn soft block">Create group</button></form>`;
+    <button class="btn soft block">Create group</button></form>`}`;
 }
 
 function gettingStarted() {
@@ -563,7 +565,7 @@ function viewPeople() {
       <div class="sub">${esc(extra)}</div>${m.joinedEmail || m.email ? `<div class="sub">✉️ ${esc(m.joinedEmail || m.email)}</div>` : ''}</div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
   };
   const sect = (t, a) => a.length ? `<h3>${t}</h3><div class="list">${a.map(row).join('')}</div>` : '';
-  return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button><button class="btn soft" data-act="addMember" data-role="admin">+ Admin</button></div>`
+  return `<div class="btnrow"><button class="btn primary" data-act="addMember" data-role="sitter">+ Sitter / Nanny</button><button class="btn pink" data-act="addMember" data-role="payer">+ Parent</button></div>`
     + sect('💜 Sitters & nannies', ms.filter(m => m.role === 'sitter' && m.active)) + sect('👪 Parents', ms.filter(m => m.role === 'payer' && m.active))
     + sect('⭐ Admins', ms.filter(m => m.role === 'admin' && m.active)) + sect('Removed', ms.filter(m => !m.active));
 }
@@ -787,7 +789,7 @@ function memberSheet(id, role) {
   openSheet(`<h2>${title}</h2>
     <label>Name<input name="name" required maxlength="60" autocomplete="off" value="${esc(m?.name)}"></label>
     ${owner ? '' : `<label>Email <span style="font-weight:500">${m?.uid ? '(signed in with)' : '(they sign up with this, and get connected automatically)'}</span><input type="email" name="email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com" value="${esc(m?.joinedEmail || m?.email)}" ${m?.uid ? 'readonly' : ''}></label>`}
-    ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
+    ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer'].concat(role === 'admin' ? ['admin'] : []).map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
     <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}>
       <label>Type<select name="kind">${KINDS.map(k => `<option ${k === (m?.kind || 'Babysitter') ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       <label>Usual hourly pay<input type="number" name="rate" min="0" step="0.01" inputmode="decimal" value="${m ? m.rate : ''}" placeholder="0.00"></label>
@@ -963,6 +965,7 @@ const ACT = {
     } catch (e) { onErr(e); }
   },
   dispute(_, el) { disputeSheet(el.dataset.fid); },
+  recheck() { st.emailInv = undefined; render(); },
   async joinEmail() { const inv = st.emailInv; if (!inv) return; try { await joinWith(inv.code, inv); } catch (e) { alert(friendly(e)); } },
   emailInvite(id) { emailInvite(id); },
   addFamily() { familySheet(null); },
