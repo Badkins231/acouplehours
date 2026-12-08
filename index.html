@@ -559,7 +559,38 @@ function viewAuth() {
       <p class="formmsg" role="alert"></p>
       <button class="btn primary block">${up ? 'Create account' : 'Sign in'}</button>
       ${up ? '' : '<button type="button" class="link" data-act="resetPw">Forgot password?</button>'}
-    </form></div>`;
+    </form></div>${up ? `<p class="hint center" style="margin:12px 8px">${DISCLAIMER}</p>` : ''}`;
+}
+// ---------- Disclaimer and records download ----------
+const DISCLAIMER = 'Little Hours is a free tool for tracking hours and payment records. It doesn\'t process payments, handle payroll, or provide tax or legal advice. Families and caregivers are responsible for their own tax obligations.';
+const recordsCard = () => `<div class="card"><div class="name">📄 Your records</div><p class="sub" style="margin:4px 0 8px">Download every hours entry and payment you can see (including edits, deletions and undone payments) as a spreadsheet file.</p>
+  <button class="btn soft block" data-act="downloadRecords" style="margin:0">Download my records</button></div><p class="hint center" style="margin:14px 8px">${DISCLAIMER}</p>`;
+async function downloadRecords() {
+  const cols = ['Record', 'Date', 'Person', 'Family', 'Week of', 'Start', 'End', 'Hours', 'Rate', 'Amount', 'Status', 'By', 'Note'];
+  const csv = v => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? '"' + (/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"' : s; };
+  const day = t => t ? new Date(t).toLocaleDateString('en-CA') + ' ' + new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '';
+  const who = uid => uid === st.user.uid ? myName() : st.members.find(m => m.uid === uid)?.name || '';
+  const rows = [];
+  for (const e of [...st.entries, ...(st.deletedEntries || [])].sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start))) {
+    rows.push(['Hours', e.date, sitterName(e.memberId), famName(e.familyId), e.weekKey, e.start, e.end, round2(entryHours(e)), e.rate, round2(entryAmt(e)),
+      e.deleted ? 'Deleted ' + day(e.deletedAt) : 'Active', e.deleted ? e.deletedBy : who(e.createdBy), e.note]);
+    for (const h of e.history || []) rows.push(['Hours edit', day(h.t), sitterName(e.memberId), famName(e.familyId), h.from.weekKey || e.weekKey, h.from.start, h.from.end,
+      round2(entryHours(h.from)), h.from.rate, round2(entryAmt(h.from)), 'Changed from (old version)', h.by, h.from.note]);
+  }
+  const weeks = new Map(); for (const w of [...(st.allWeeks || st.weeks), ...(st.toMe || [])]) weeks.set(w.id, w);
+  const ACT = { paid: 'Marked paid', accepted: 'Confirmed received', disputed: 'Sent back', unpaid: 'Payment undone', unconfirmed: 'Confirmation taken back' };
+  for (const w of weeks.values()) for (const l of w.log || [])
+    rows.push(['Payment', day(l.t), w.memberName || sitterName(w.memberId), w.familyName || famName(w.familyId), w.weekKey, '', '', '', '', l.amount ?? w.amount,
+      ACT[l.a] || l.a, l.by, [l.note, l.to ? 'sent to ' + l.to : '', l.group ? 'part of one ' + money(l.group) + ' payment' : ''].filter(Boolean).join(' · ')]);
+  rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+  const text = '﻿' + [cols, ...rows].map(r => r.map(csv).join(',')).join('\r\n');
+  const name = `little-hours-records-${new Date().toLocaleDateString('en-CA')}.csv`;
+  const file = new File([text], name, { type: 'text/csv' });
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Little Hours records' }); return; } }
+  catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  toast(`${rows.length} records downloaded`);
 }
 
 function checkEmailInvite() {
@@ -787,7 +818,7 @@ function viewAccount() {   // parent + sitter + sitter's parent
   if (isSitter() || isWatcher()) { const p = payout(st.profile.memberId);
     h += `<form class="form card" data-form="payout"><h2>💳 How you get paid</h2><p class="muted" style="margin:0">Parents see a button that opens your payment app with the amount filled in. Fill in the ones you use.</p>
       ${payoutFields(p)}${p.payTo ? `<p class="hint">Your pay is sent to <b>${esc(personName(p.payTo))}</b>. Ask your admin to change that.</p>` : ''}<p class="formmsg" role="alert"></p><button class="btn primary block">Save</button></form>`; }
-  return h + pushCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
+  return h + pushCard() + recordsCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
 function viewSettings() {   // admin
@@ -800,6 +831,7 @@ function viewSettings() {   // admin
     <p class="formmsg" role="alert"></p>
     <button class="btn primary block">Save</button></form>
   ${pushCard()}
+  ${recordsCard()}
   <button class="btn block" data-act="signOut">Sign out</button>
   ${store.demo ? '<button class="btn danger block" data-act="resetDemo">Erase demo data</button>' : ''}
   <p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
@@ -1277,6 +1309,7 @@ const ACT = {
       .filter((m, i, a) => a.indexOf(m) === i).map(mid => pairSummary(mid, fid, key)).filter(s => owing(s) && s.amount > 0 && receiverOf(s.mid) === rid);
     if (pairs.length) paySheetGroup(pairs.map(s => ({ mid: s.mid, fid: s.fid, key: s.key })), rid);
   },
+  downloadRecords() { downloadRecords(); },
   copyText(_, el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied'), () => toast(el.dataset.text)); },
   groupAccept(id) { groupRespond(id, 'accepted'); },
   groupUnconfirm(id) { groupRespond(id, 'paid'); },
