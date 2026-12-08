@@ -388,13 +388,14 @@ const ICON = {
   pay: '<rect x="2.5" y="6" width="19" height="13" rx="3"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 9.5h.01M18 15.5h.01"/>',
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5.5h4V20"/>',
   team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5c2.6.2 4.4 2 5 5"/>',
+  pulse: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
   gear: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'
 };
 const TABS = {
-  admin: [['overview','Overview','pay'], ['families','Families','home'], ['people','People','team'], ['settings','Settings','gear']],
-  payer: [['overview','Pay','pay'], ['account','Account','gear']],
-  sitter: [['hours','My Hours','clock'], ['history','History','cal'], ['account','Account','gear']],
-  watcher: [['watch','Hours','clock'], ['account','Account','gear']]
+  admin: [['overview','Overview','pay'], ['families','Families','home'], ['people','People','team'], ['activity','Activity','pulse'], ['settings','Settings','gear']],
+  payer: [['overview','Pay','pay'], ['activity','Activity','pulse'], ['account','Account','gear']],
+  sitter: [['hours','My Hours','clock'], ['history','History','cal'], ['activity','Activity','pulse'], ['account','Account','gear']],
+  watcher: [['watch','Hours','clock'], ['activity','Activity','pulse'], ['account','Account','gear']]
 };
 const demoNote = () => (!LS.ok ? `<div class="demo" style="background:var(--danger-2);color:var(--danger)"><b>This browser is blocking saving</b> (private mode or an app preview). Open the link in Safari or Chrome instead.</div>` : '')
   + (store.demo ? `<div class="demo"><b>Demo mode:</b> works on this one device only. To use it on several phones, connect Firebase (see SETUP.md).</div>` : '');
@@ -696,6 +697,52 @@ function viewWatch() {   // sitter's parent: read-only
   return h + '<h3>Past weeks</h3>' + historyRows(pairsOf(x => ids.includes(x.memberId) && x.weekKey !== key));
 }
 
+// ---------- Activity: a timeline built from hours and each week's payment log ----------
+function activityEvents() {
+  const me = st.profile.memberId, ev = [];
+  const who = mid => isSitter() && mid === me ? 'You' : sitterName(mid);
+  const whom = mid => isSitter() && mid === me ? 'you' : sitterName(mid);
+  const by = uid => uid === st.user.uid ? 'you' : st.members.find(m => m.uid === uid)?.name;
+  for (const e of st.entries) {
+    const sub = `${fmtDate(parseDT(e.date), { weekday:'short', month:'short', day:'numeric' })} · ${fmtHM(e.start)} – ${fmtHM(e.end)} · ${money(entryAmt(e))}`;
+    const sitterUid = member(e.memberId)?.uid, maker = e.createdBy && e.createdBy !== sitterUid ? by(e.createdBy) : null;
+    if (e.createdAt) ev.push({ t: e.createdAt, icon: '🕒', mid: e.memberId, fid: e.familyId,
+      title: `${who(e.memberId)} added ${fmtH(entryHours(e))} at ${famName(e.familyId)}`, sub: sub + (maker ? ` · added by ${maker}` : '') + (e.note ? ` · ${e.note}` : '') });
+    if (e.updatedAt && e.createdAt && e.updatedAt - e.createdAt > 60000) ev.push({ t: e.updatedAt, icon: '✏️', mid: e.memberId, fid: e.familyId,
+      title: `${isSitter() && e.memberId === me ? 'Your' : sitterName(e.memberId) + "'s"} hours at ${famName(e.familyId)} were changed`, sub });
+  }
+  for (const w of st.weeks) for (const l of w.log || []) {
+    const wk = `Week of ${fmtDate(parseDT(w.weekKey), { month:'short', day:'numeric' })}`, f = famName(w.familyId);
+    const base = { t: l.t, mid: w.memberId, fid: w.familyId };
+    if (l.a === 'paid') ev.push({ ...base, icon: '💸', title: `${f} paid ${whom(w.memberId)} ${money(l.amount ?? w.amount)}`, sub: wk + (l.by ? ` · by ${l.by}` : '') + (l.note ? ` · ${l.note}` : '') });
+    else if (l.a === 'accepted') ev.push({ ...base, icon: '✅', title: `${who(w.memberId)} confirmed the payment from ${f}`, sub: wk });
+    else if (l.a === 'disputed') ev.push({ ...base, icon: '↩️', title: `${who(w.memberId)} sent back the payment from ${f}`, sub: wk + (l.note ? ` · "${l.note}"` : '') });
+  }
+  return ev.filter(x => x.t).sort((a, b) => b.t - a.t);
+}
+function viewActivity() {
+  let ev = activityEvents(), h = '';
+  if (isAdmin()) {   // admins can narrow it down by family or person
+    const fams = [...st.families].sort(byName), people = st.members.filter(m => m.role === 'sitter').sort(byName);
+    h += `<div class="two" style="margin:0 0 6px"><label>Family<select data-filter="actFam"><option value="">All families</option>${fams.map(f => `<option value="${f.id}" ${st.actFam === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+      <label>Sitter<select data-filter="actMid"><option value="">Everyone</option>${people.map(m => `<option value="${m.id}" ${st.actMid === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label></div>`;
+    if (st.actFam) ev = ev.filter(x => x.fid === st.actFam);
+    if (st.actMid) ev = ev.filter(x => x.mid === st.actMid);
+  }
+  if (!ev.length) return h + empty('🌱', 'Nothing yet', 'Hours added and payments will show up here.');
+  const dayOf = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return +d; }, today = dayOf(Date.now());
+  const label = d => d === today ? 'Today' : d === today - 864e5 ? 'Yesterday' : fmtDate(new Date(d), { weekday:'long', month:'short', day:'numeric' });
+  let last = null;
+  for (const x of ev.slice(0, 150)) {
+    const d = dayOf(x.t);
+    if (d !== last) { h += (last === null ? '' : '</div>') + `<h3>${label(d)}</h3><div class="list">`; last = d; }
+    h += `<div class="row"><div style="font-size:22px;width:30px;text-align:center">${x.icon}</div><div class="grow"><div class="name">${esc(x.title)}</div><div class="sub">${esc(x.sub)}</div></div>
+      <div class="sub right">${new Date(x.t).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' })}</div></div>`;
+  }
+  return h + '</div>';
+}
+document.addEventListener('change', e => { const k = e.target.dataset?.filter; if (k) { st[k] = e.target.value || null; render(); } });
+
 function viewAccount() {   // parent + sitter + sitter's parent
   const m = myMember();
   let h = demoNote() + `<div class="card flex">${avatar(m?.name || '?', 52)}<div class="grow"><div class="name">${esc(m?.name || '')}</div><div class="sub">${esc(st.user.email)}</div>
@@ -721,7 +768,7 @@ function viewSettings() {   // admin
   <p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
-const VIEWS = { watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
+const VIEWS = { activity: viewActivity, watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
 let lastTabsSig = '';
 function render() {
   let html, title = 'Little Hours', tabs = [];
