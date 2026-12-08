@@ -1,6 +1,6 @@
 rules_version = '2';
 // Little Hours security rules.
-// Paste into Firebase console → Firestore Database → Rules → Publish.
+// Paste into Firebase console -> Firestore Database -> Rules -> Publish.
 //  - Admins see and manage everything in their group.
 //  - Parents (role "payer") see only their own family's sitter hours, and can mark them paid.
 //  - Sitters see only their own hours and payments, can't change their pay rate,

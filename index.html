@@ -220,7 +220,8 @@ async function firebaseStore(cfg) {
     signOut: () => A.signOut(auth),
     resetPw: e => A.sendPasswordResetEmail(auth, e.trim()),
     get: async path => snap(await F.getDoc(F.doc(db, path))),
-    watchDoc: (path, cb, err) => F.onSnapshot(F.doc(db, path), s => cb(snap(s)), err),
+    // Only report a document once the server has confirmed it, so access checks never run on half-saved data.
+    watchDoc: (path, cb, err) => F.onSnapshot(F.doc(db, path), { includeMetadataChanges: true }, s => { if (!s.metadata.hasPendingWrites) cb(snap(s)); }, err),
     watch: (col, w, cb, err) => F.onSnapshot(w ? F.query(F.collection(db, col), F.where(w[0], w[1], w[2])) : F.collection(db, col),
       s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), err),
     async commit(ops) {
@@ -320,14 +321,21 @@ function startSession(u) {
   Object.assign(st, { user: u, profile: u ? undefined : null, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: null, detail: null });
   if (u) userUnsub = store.watchDoc(`users/${u.uid}`, p => {
     const changed = JSON.stringify(p) !== JSON.stringify(st.profile);
+    if (changed) retries = 0;
     st.profile = p;
     if (changed) subscribeBiz();
     render();
   }, onErr);
   render();
 }
+let retries = 0;
 function subscribeBiz() {
   bizUnsubs.forEach(f => f()); bizUnsubs = [];
+  // Right after joining, the server can briefly refuse reads; retry a few times instead of getting stuck.
+  const onErr = e => {
+    if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
+    console.error(e); toast(friendly(e));
+  };
   Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], got: {}, detail: null });
   const p = st.profile; if (!p) return;
   const set = k => d => { st[k] = d; st.got[k] = true; render(); };
