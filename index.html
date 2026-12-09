@@ -365,7 +365,7 @@ function subscribeBiz() {
     if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
-  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, coverSrc: {}, got: {}, detail: null });
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, coverSrc: {}, got: {}, detail: null, actFam: null, actMid: null, actType: null });
   const setOffers = d => { st.offers = Object.fromEntries(d.map(x => [x.id, x])); render(); };
   const coverSub = {};
   const p = st.profile; if (!p) return;
@@ -885,22 +885,22 @@ function activityEvents() {
   for (const e of [...st.entries, ...(st.deletedEntries || [])]) {
     const sub = `${fmtDate(parseDT(e.date), { weekday:'short', month:'short', day:'numeric' })} · ${fmtHM(e.start)} – ${fmtHM(e.end)} · ${money(entryAmt(e))}`;
     const sitterUid = member(e.memberId)?.uid, maker = e.createdBy && e.createdBy !== sitterUid ? by(e.createdBy) : null;
-    if (e.createdAt) ev.push({ t: e.createdAt, icon: '🕒', mid: e.memberId, fid: e.familyId, actor: e.createdBy,
+    if (e.createdAt) ev.push({ k: 'hours', t: e.createdAt, icon: '🕒', mid: e.memberId, fid: e.familyId, actor: e.createdBy,
       title: `${who(e.memberId)} added ${fmtH(entryHours(e))} at ${famName(e.familyId)}`, sub: sub + (maker ? ` · added by ${maker}` : '') + (e.note ? ` · ${e.note}` : '') });
     const yours = `${isSitter() && e.memberId === me ? 'Your' : sitterName(e.memberId) + "'s"} hours at ${famName(e.familyId)}`;
     if (e.history?.length) e.history.forEach((x, i) => {
       const after = e.history[i + 1]?.from || e;
-      ev.push({ t: x.t, icon: '✏️', mid: e.memberId, fid: e.familyId, actor: x.uid || x.by, title: `${yours} were changed`,
+      ev.push({ k: 'hours', t: x.t, icon: '✏️', mid: e.memberId, fid: e.familyId, actor: x.uid || x.by, title: `${yours} were changed`,
         sub: `Was ${span(x.from)} · ${money(entryAmt(x.from))} → now ${span(after)} · ${money(entryAmt(after))}${x.by ? ` · by ${x.by}` : ''}` });
     });
-    else if (e.updatedAt && e.createdAt && e.updatedAt - e.createdAt > 60000) ev.push({ t: e.updatedAt, icon: '✏️', mid: e.memberId, fid: e.familyId, title: `${yours} were changed`, sub });
-    if (e.deleted) ev.push({ t: e.deletedAt, icon: '🗑️', mid: e.memberId, fid: e.familyId, actor: e.deletedUid || e.deletedBy,
+    else if (e.updatedAt && e.createdAt && e.updatedAt - e.createdAt > 60000) ev.push({ k: 'hours', t: e.updatedAt, icon: '✏️', mid: e.memberId, fid: e.familyId, title: `${yours} were changed`, sub });
+    if (e.deleted) ev.push({ k: 'hours', t: e.deletedAt, icon: '🗑️', mid: e.memberId, fid: e.familyId, actor: e.deletedUid || e.deletedBy,
       title: who(e.memberId) === "You" ? `You deleted hours at ${famName(e.familyId)}` : `${sitterName(e.memberId)}'s hours at ${famName(e.familyId)} were deleted`,
       sub: `${span(e)} · ${fmtH(entryHours(e))} · ${money(entryAmt(e))}${e.deletedBy ? ` · by ${e.deletedBy}` : ''}` });
   }
   for (const w of st.allWeeks || st.weeks) for (const l of w.log || []) {
     const wk = `Week of ${fmtDate(parseDT(w.weekKey), { month:'short', day:'numeric' })}`, f = famName(w.familyId);
-    const base = { t: l.t, mid: w.memberId, fid: w.familyId, actor: l.by };
+    const base = { k: 'pay', t: l.t, mid: w.memberId, fid: w.familyId, actor: l.by };
     if (l.a === 'paid') ev.push({ ...base, icon: '💸', title: `${f} paid ${whom(w.memberId)} ${money(l.amount ?? w.amount)}`, sub: wk + (l.to ? ` · sent to ${l.to}` : '') + (l.group ? ` · part of one ${money(l.group)} payment` : '') + (l.by ? ` · by ${l.by}` : '') + (l.note ? ` · ${l.note}` : '') });
     else if (l.a === 'accepted') ev.push({ ...base, icon: '✅', title: `${who(w.memberId)} confirmed the payment from ${f}`, sub: wk });
     else if (l.a === 'unpaid') ev.push({ ...base, icon: '⏪', title: `${f} undid the payment to ${whom(w.memberId)}${l.amount != null ? ' (' + money(l.amount) + ')' : ''}`, sub: wk + (l.by ? ` · by ${l.by}` : '') });
@@ -921,31 +921,37 @@ function activityEvents() {
       if (grpSeen.has(k)) continue; grpSeen.add(k);
       const n = groupOf(b).length, o = offerOf(b), who = l.uid === st.user.uid ? 'You' : (l.by || 'Someone');
       if (b.seriesId && l.series > 1) {
-        ev.push({ t: l.t, actor: l.uid, icon: { requested: '🔁', changed: '🔁', accepted: '✅', declined: '❌', cancelled: '🚫' }[l.a] || '🔁', mid: b.memberId, fid: b.familyId,
+        ev.push({ k: 'sched', t: l.t, actor: l.uid, icon: { requested: '🔁', changed: '🔁', accepted: '✅', declined: '❌', cancelled: '🚫' }[l.a] || '🔁', mid: b.memberId, fid: b.familyId,
           title, sub: `${seriesTxt(b.series)} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
         continue;
       }
       if (!isWatcher()) title = { requested: `${who} asked ${n} sitters to sit for ${famName(b.familyId)}${o ? ' · ' + needTxt(o) : ''}`, changed: `${who} changed the open request`, cancelled: `${who} cancelled the open request` }[l.a];
     }
-    ev.push({ t: l.t, actor: l.uid, icon: l.cover || l.a === 'coverAsked' || l.a === 'uncovered' ? '🔄' : { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
+    ev.push({ k: 'sched', t: l.t, actor: l.uid, icon: l.cover || l.a === 'coverAsked' || l.a === 'uncovered' ? '🔄' : { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
       title, sub: `${fmtDate(parseDT(b.date))} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
   }
   const mine = new Set([me, ...(st.profile.watchIds || [])]);
   const relevant = id => isAdmin() || mine.has(id) || payout(id).payTo === me || isParent() && st.families.some(f => (f.sitterIds || []).some(s => s === id || receiverOf(s) === id));
   for (const [id, p] of Object.entries(st.payouts || {})) if (relevant(id)) for (const x of p.history || [])
-    ev.push({ t: x.t, icon: '💳', mid: id, actor: x.by, title: `${id === me ? 'Your' : (p.name || personName(id)) + "'s"} payment details changed`, sub: x.change + (x.by ? ` · by ${x.by}` : '') });
+    ev.push({ k: 'pay', t: x.t, icon: '💳', mid: id, actor: x.by, title: `${id === me ? 'Your' : (p.name || personName(id)) + "'s"} payment details changed`, sub: x.change + (x.by ? ` · by ${x.by}` : '') });
   return ev.filter(x => x.t).sort((a, b) => b.t - a.t);
 }
 function viewActivity() {
   let ev = activityEvents(), h = '';
-  if (isAdmin()) {   // admins can narrow it down by family or person
-    const fams = [...st.families].sort(byName), people = st.members.filter(m => m.role === 'sitter').sort(byName);
-    h += `<div class="two" style="margin:0 0 6px"><label>Family<select data-filter="actFam"><option value="">All families</option>${fams.map(f => `<option value="${f.id}" ${st.actFam === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
-      <label>Sitter<select data-filter="actMid"><option value="">Everyone</option>${people.map(m => `<option value="${m.id}" ${st.actMid === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label></div>`;
-    if (st.actFam) ev = ev.filter(x => x.fid === st.actFam);
-    if (st.actMid) ev = ev.filter(x => x.mid === st.actMid);
-  }
-  if (!ev.length) return h + empty('🌱', 'Nothing yet', 'Hours added and payments will show up here.');
+  // Narrow it down: admins by family and sitter; parents by sitter, sitters by family (only when there's more than one); everyone by type.
+  const fams = isAdmin() || isSitter() ? [...st.families].sort(byName) : [];
+  const mids = isAdmin() ? st.members.filter(m => m.role === 'sitter').map(m => m.id)
+    : isParent() ? [...new Set(st.families.filter(f => f.id === st.profile.familyId).flatMap(f => f.sitterIds || []))]
+    : isWatcher() ? (st.profile.watchIds || []) : [];
+  const famSel = fams.length > 1 ? `<label>Family<select data-filter="actFam"><option value="">All families</option>${fams.map(f => `<option value="${f.id}" ${st.actFam === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>` : '';
+  const midSel = mids.length > 1 ? `<label>Sitter<select data-filter="actMid"><option value="">Everyone</option>${mids.map(id => [id, sitterName(id)]).sort((a, b) => a[1].localeCompare(b[1])).map(([id, n]) => `<option value="${id}" ${st.actMid === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : '';
+  if (famSel || midSel) h += `<div class="${famSel && midSel ? 'two' : ''}" style="margin:0 0 6px">${famSel}${midSel}</div>`;
+  const TYPES = [['', 'All'], ['sched', '📅 Schedule'], ['hours', '🕒 Hours'], ['pay', '💸 Payments']];
+  h += `<div class="btnrow" style="margin:4px 0 6px;flex-wrap:nowrap;overflow-x:auto">${TYPES.map(([k, t]) => `<button class="btn small ${(st.actType || '') === k ? 'primary' : 'soft'}" style="flex:none" data-act="actType" data-id="${k}">${t}</button>`).join('')}</div>`;
+  if (famSel && st.actFam) ev = ev.filter(x => x.fid === st.actFam);
+  if (midSel && st.actMid) ev = ev.filter(x => x.mid === st.actMid);
+  if (st.actType) ev = ev.filter(x => x.k === st.actType);
+  if (!ev.length) return h + (st.actType || (famSel && st.actFam) || (midSel && st.actMid) ? empty('🔍', 'Nothing here', 'Nothing matches these filters yet.') : empty('🌱', 'Nothing yet', 'Hours added and payments will show up here.'));
   const since = st.actNewSince, isNew = x => since != null && x.t > since && !isMine(x), nNew = ev.filter(isNew).length;
   if (nNew) h += `<div class="flex" style="margin:4px 6px 0"><b class="grow">${nNew} new</b><button class="link" data-act="markRead">Mark all read</button></div>`;
   const dayOf = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return +d; }, today = dayOf(Date.now());
@@ -2052,6 +2058,7 @@ const ACT = {
     for (const paths of Object.values(byFam)) notify('hours', paths[0], paths);   // one message per family
     toast(`${fmtH(total)} added for ${list.length} jobs 🎉`);
   },
+  actType(k) { st.actType = k || null; render(); },
   tickAllCover() { sheetForm.querySelectorAll('input[name^="c_"]').forEach(i => i.checked = true); },
   openSeries(id) { const b = (st.bookings || []).find(x => x.id === id); if (b) seriesSheet(b); },
   schedWk(d) { st.schedWk = +d ? addDays(st.schedWk ?? wkOf(Date.now()), +d) : null; render(); },
