@@ -59,6 +59,9 @@ svg.i{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .btn.white{background:#fff;color:var(--accent)}
 .btn.block{display:block;width:100%;margin:10px 0;white-space:normal}
 .btn.small{min-height:36px;padding:6px 14px;font-size:14px}
+.pick{display:inline-flex;align-items:center;cursor:pointer;margin:0 !important}
+.pick input{position:absolute;opacity:0;pointer-events:none}
+.pick:has(input:checked){background:var(--accent);color:#fff}
 .btn:active{transform:scale(.97)}
 .btn:disabled{opacity:.5}
 .link{background:none;border:0;color:var(--accent);font-weight:700;padding:8px 0;cursor:pointer}
@@ -1059,18 +1062,30 @@ async function groupWrite(b, data, a, extra) {
   ops.push({ op:'update', path: `${B()}/offers/${b.offerId}`, data: { filled: [], updatedAt: now } });
   await store.commit(ops); ops.slice(0, -1).forEach(o => notify('booking', o.path));
 }
+// Cancelling: pick a reason with one tap. Required once a sitter has said yes (or "yes, but"); optional for a request nobody answered.
+const CANCEL_WHY = { sitter: ['Sick', 'Plans changed', 'Schedule conflict', 'Emergency', 'Other'], family: ['Sick', 'Plans changed', 'No longer needed', 'Schedule conflict', 'Emergency', 'Other'] };
 function replySheet(b, status, all = false) {
-  const counter = status === 'countered', title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : all ? '🚫 Cancel the whole request' : '🚫 Cancel';
+  const counter = status === 'countered', cancel = status === 'cancelled';
+  const title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : all ? '🚫 Cancel the whole request' : '🚫 Cancel';
+  const mustWhy = cancel && (all ? groupOf(b) : [b]).some(x => ['accepted', 'countered'].includes(x.status));
+  const whys = CANCEL_WHY[isSitter() ? 'sitter' : 'family'];
   openSheet(`<h2>${title}</h2><p class="sub" style="margin:0">${all ? `Everyone asked (${groupOf(b).length})` : esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} · ${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</p>
     ${counter ? `<p class="hint">Change the day or times to what works for you, and/or add a note.</p>
       <label>Day<input type="date" name="date" required value="${b.date}"></label>
       <div class="two"><label>I can start<input type="time" name="start" required value="${b.start}"></label><label>I can stay until<input type="time" name="end" required value="${b.end}"></label></div>` : ''}
-    <label>Note${counter ? '' : ' (optional)'}<input name="note" maxlength="200" autocomplete="off" placeholder="${counter ? 'e.g. I have practice until 6:30' : status === 'declined' ? 'e.g. Sorry, I have a game that night' : 'e.g. Plans changed'}"></label>
+    ${cancel ? `<label style="margin-bottom:4px">Why?${mustWhy ? ' (required)' : ' (optional)'}</label>
+      <div class="btnrow" style="flex-wrap:wrap;margin-top:6px">${whys.map(x => `<label class="btn soft small pick"><input type="radio" name="reason" value="${x}">${x}</label>`).join('')}</div>` : ''}
+    <label>${cancel ? 'Anything else? (needed for Other)' : `Note${counter ? '' : ' (optional)'}`}<input name="note" maxlength="200" autocomplete="off" placeholder="${counter ? 'e.g. I have practice until 6:30' : status === 'declined' ? 'e.g. Sorry, I have a game that night' : 'e.g. Sorry for the short notice'}"></label>
     ${sheetActions({ save: counter || status === 'declined' ? 'Send' : 'Cancel it' })}`, {
     async save(fd) {
-      const note = (fd.note || '').trim().slice(0, 200);
-      if (all) { await groupWrite(b, { status: 'cancelled', respondedAt: Date.now() }, 'cancelled', note ? { note } : {}); toast('Cancelled'); return; }
-      if (!counter) return bkUpdate(b, { status, respondedAt: Date.now() }, status, note ? { note } : {}, status === 'declined' ? 'Sent' : 'Cancelled');
+      let note = (fd.note || '').trim().slice(0, 200);
+      const reason = cancel ? fd.reason || '' : '';
+      if (mustWhy && !reason) { alert('Pick a reason for cancelling. Someone was counting on this one.'); return false; }
+      if (reason === 'Other' && !note) { alert('Add a few words about why.'); return false; }
+      // The reason is kept on its own and also leads the note, so notifications and history show it.
+      const extra = reason ? { reason, note: (reason === 'Other' ? note : reason + (note ? ' · ' + note : '')).slice(0, 200) } : note ? { note } : {};
+      if (all) { await groupWrite(b, { status: 'cancelled', respondedAt: Date.now() }, 'cancelled', extra); toast('Cancelled'); return; }
+      if (!counter) return bkUpdate(b, { status, respondedAt: Date.now() }, status, extra, status === 'declined' ? 'Sent' : 'Cancelled');
       if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
       const same = fd.date === b.date && fd.start === b.start && fd.end === b.end;
       if (same && !note) { alert('Change the day, a time, or add a note.'); return false; }

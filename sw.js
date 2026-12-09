@@ -7,7 +7,7 @@ async function bumpBadge() {
   await c.put(badgeKey(), new Response(String(n)));
   if (self.navigator.setAppBadge) await self.navigator.setAppBadge(n);
 }
-const CACHE = 'littlehours-v32';
+const CACHE = 'littlehours-v33';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './config.js'];
 
 self.addEventListener('install', e => {
