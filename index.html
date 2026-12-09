@@ -1567,14 +1567,12 @@ function memberSheet(id, role, presetFid) {
       <p class="hint" style="margin-top:4px">Sitters see their own, per family. Parents see each of their family's sitters. Sitter's parents see their sitter's.</p></div>
     <h3 style="margin-left:0">🔔 Notifications</h3>
     <label class="check"><input type="checkbox" name="notify" ${m?.notifyOff ? '' : 'checked'}> Send notifications to this person</label>
-    ${fams.length ? `<label style="margin:10px 0 4px">Get updates for these families</label>` + fams.map(f => `<label class="check" style="margin-top:6px"><input type="checkbox" name="follow_${f.id}" ${(m?.follow || []).includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') : ''}
+    ${fams.length ? `<label style="margin:10px 0 4px"><span data-for="admin" ${role === 'admin' ? '' : 'hidden'}>Get updates for these families</span><span data-notfor="admin" ${role === 'admin' ? 'hidden' : ''}>Also follow these families (optional)</span></label>
+      <p class="hint" data-notfor="admin" ${role === 'admin' ? 'hidden' : ''} style="margin:0 0 4px">They already get everything that involves them. Tick a family to also hear when other sitters there add hours or get paid (without pay amounts).</p>` + fams.map(f => `<label class="check" style="margin-top:6px"><input type="checkbox" name="follow_${f.id}" ${(m?.follow || []).includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') : ''}
     <p class="hint" data-for="admin" ${role === 'admin' ? '' : 'hidden'}>Leave all families unticked to get updates for every family.</p>
-    <p class="hint" data-for="sitter" ${role === "sitter" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
     <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}><label style="margin:10px 0 4px">⏰ Remind them before a booked job</label>
       ${REMIND.map(([k, l]) => `<label class="check" style="margin-top:6px"><input type="checkbox" name="remind_${k}" ${(m?.remind || []).includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}
       <p class="hint" style="margin-top:4px">They can change this themselves in Account.</p></div>
-    <p class="hint" data-for="payer" ${role === "payer" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
-    <p class="hint" data-for="watcher" ${role === "watcher" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
     ${m && !owner ? `<p class="hint">${m.uid ? (m.active ? 'Joined ✓' : 'Removed') : `Not joined yet. Invite code: <b>${esc(m.invite)}</b>`}</p>
       <div class="btnrow">${m.uid && m.active ? `<button type="button" class="btn soft small" data-act="resetFor" data-id="${m.id}">Send password reset</button>` : ''}${!m.uid ? `<button type="button" class="btn soft small" data-act="shareInvite" data-id="${m.id}">Send invite</button>` : ''}${!m.uid && m.email ? `<button type="button" class="btn soft small" data-act="emailInvite" data-id="${m.id}">Email invite</button>` : ''}
       <button class="btn small" value="reinvite" formnovalidate>New invite code</button></div>` : ''}
