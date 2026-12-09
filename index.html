@@ -1148,7 +1148,7 @@ function syncNeed() {
   const fid = sheetForm.elements.fid?.value, n = sheetForm.querySelectorAll(`[data-fam="${fid}"] input:checked`).length, cur = sel.value || 'all';
   box.hidden = n < 2; if (n < 2) return;
   sel.innerHTML = `<option value="all">${n === 2 ? 'Both' : 'All ' + n} - Book each one</option>`
-    + Array.from({ length: n - 1 }, (_, i) => `<option value="${i + 1}">${i + 1} - ${i ? `First ${i + 1} to say yes` : 'First to say yes gets it'}</option>`).join('');
+    + Array.from({ length: n - 1 }, (_, i) => `<option value="${i + 1}">${i + 1} - ${i ? `First ${i + 1} to say yes` : 'First to say yes'}</option>`).join('');
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
 }
 // Parent / admin: ask one or more sitters for a time, or change a request.
