@@ -65,6 +65,15 @@ service cloud.firestore {
         || ((d.status == 'accepted') == (d.memberId in getAfter(offerPath(b, d.offerId)).data.filled));
     }
     function myBookingAfter(b, g) { return getAfter(/databases/$(database)/documents/businesses/$(b)/bookings/$(g + '_' + me().memberId)).data; }
+    function bookingAfter(b, k) { return getAfter(/databases/$(database)/documents/businesses/$(b)/bookings/$(k)).data; }
+    // Cover requests: a sitter asks other sitters to take a job they're booked for (an open request, need 1, with coverFor = their booking).
+    function iAmSitter(b) { return inBiz(b) && me().role == 'sitter'; }
+    function coverByMe(b, d) {
+      return iAmSitter(b) && d.get('offerId', null) != null && d.get('coverFor', null) is string && d.get('coverFrom', null) == me().memberId
+        && getAfter(offerPath(b, d.offerId)).data.get('coverFor', null) == d.coverFor && getAfter(offerPath(b, d.offerId)).data.createdBy == request.auth.uid
+        && bookingAfter(b, d.coverFor).memberId == me().memberId && bookingAfter(b, d.coverFor).familyId == d.familyId
+        && bookingAfter(b, d.coverFor).date == d.date && bookingAfter(b, d.coverFor).start == d.start && bookingAfter(b, d.coverFor).end == d.end;
+    }
     function validEntry(d) {
       return d.memberId is string && d.familyId is string && d.date is string && d.start is string && d.end is string
         && d.weekKey is string && d.rate is number && d.note is string && d.note.size() <= 200;
@@ -176,14 +185,16 @@ service cloud.firestore {
 
       // Schedule: a parent (or admin) asks a sitter for a time; the sitter says yes, no, or suggests other times.
       match /bookings/{k} {
-        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId);
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId)
+          // sitters asked to cover this job can see it (to know if it's still up for cover)
+          || (resource.data.get('coverOffer', null) != null && iAmSitter(b) && me().memberId in get(offerPath(b, resource.data.coverOffer)).data.sitterIds);
         allow create: if validBooking(request.resource.data) && request.resource.data.status == 'requested' && offerOK(b, request.resource.data)
           && (request.resource.data.get('offerId', null) == null || (k == request.resource.data.offerId + '_' + request.resource.data.memberId
               && getAfter(offerPath(b, request.resource.data.offerId)).data.familyId == request.resource.data.familyId
               && request.resource.data.memberId in getAfter(offerPath(b, request.resource.data.offerId)).data.sitterIds))
           && request.resource.data.createdBy == request.auth.uid && newList('log').size() == 1 && lastStepMine()
           && request.resource.data.memberId in fam(b, request.resource.data.familyId).sitterIds
-          && (isAdmin(b) || isParentOf(b, request.resource.data.familyId));
+          && (isAdmin(b) || isParentOf(b, request.resource.data.familyId) || coverByMe(b, request.resource.data));
         allow update: if validBooking(request.resource.data) && addsOneLogStep() && lastStepMine() && offerOK(b, request.resource.data)
           && request.resource.data.get('offerId', null) == resource.data.get('offerId', null) && request.resource.data.get('need', null) == resource.data.get('need', null)
           && request.resource.data.familyId == resource.data.familyId && request.resource.data.memberId == resource.data.memberId
@@ -194,27 +205,44 @@ service cloud.firestore {
                 && request.resource.data.status in ['requested', 'accepted', 'cancelled']
                 && (request.resource.data.status != 'accepted' || resource.data.status == 'countered'))
             || (isSitter(b, resource.data.memberId)
-                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'respondedAt', 'updatedAt', 'log', 'entryId'])
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'respondedAt', 'updatedAt', 'log', 'entryId', 'coverOffer', 'coverTo'])
                 && ((resource.data.status == 'requested' && request.resource.data.status in ['accepted', 'declined', 'countered'])
-                    || (resource.data.status == 'accepted' && request.resource.data.status in ['accepted', 'cancelled', 'countered']))));
+                    || (resource.data.status == 'accepted' && request.resource.data.status in ['accepted', 'cancelled', 'countered'])))
+            // the sitter who says yes to a cover request releases the original booking in the same save
+            || (iAmSitter(b) && resource.data.get('coverOffer', null) != null
+                && resource.data.status == 'accepted' && request.resource.data.status == 'cancelled'
+                && request.resource.data.get('coveredBy', null) == me().memberId
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'coveredBy', 'respondedAt', 'updatedAt', 'log'])
+                && me().memberId in getAfter(offerPath(b, resource.data.coverOffer)).data.filled));
         allow delete: if isAdmin(b) && practice(b);
       }
 
       // Open requests: sent to several sitters, `need` of them wanted. `filled` lists who said yes first.
+      // Also used for cover requests (coverFor = the booking being handed over, need 1).
       // A sitter can only add or remove themselves, together with saying yes to (or cancelling) their own booking.
       match /offers/{g} {
         allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId)
           || (inBiz(b) && me().role == 'sitter' && me().memberId in resource.data.sitterIds)
           || (inBiz(b) && me().role == 'watcher' && resource.data.sitterIds.hasAny(me().get('watchIds', [])));
-        allow create: if (isAdmin(b) || isParentOf(b, request.resource.data.familyId))
-          && request.resource.data.filled == [] && request.resource.data.need is int && request.resource.data.sitterIds is list
-          && request.resource.data.need >= 1 && request.resource.data.need < request.resource.data.sitterIds.size() && request.resource.data.sitterIds.size() <= 30;
+        allow create: if request.resource.data.filled == [] && request.resource.data.need is int && request.resource.data.sitterIds is list && request.resource.data.sitterIds.size() <= 30
+          && (((isAdmin(b) || isParentOf(b, request.resource.data.familyId)) && request.resource.data.get('coverFor', null) == null
+               && request.resource.data.need >= 1 && request.resource.data.need < request.resource.data.sitterIds.size())
+            // a booked sitter asking others to cover their job (their booking points at this request in the same save)
+            || (iAmSitter(b) && request.resource.data.need == 1 && request.resource.data.sitterIds.size() >= 1
+                && request.resource.data.createdBy == request.auth.uid && request.resource.data.coverFor is string
+                && !(me().memberId in request.resource.data.sitterIds)
+                && bookingAfter(b, request.resource.data.coverFor).memberId == me().memberId
+                && bookingAfter(b, request.resource.data.coverFor).familyId == request.resource.data.familyId
+                && bookingAfter(b, request.resource.data.coverFor).status == 'accepted'
+                && bookingAfter(b, request.resource.data.coverFor).get('coverOffer', null) == g));
         allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['filled', 'updatedAt'])
           && request.resource.data.filled.size() <= resource.data.need
           && (isAdmin(b) || isParentOf(b, resource.data.familyId)
             || (inBiz(b) && me().role == 'sitter' && me().memberId in resource.data.sitterIds
                 && ((!(me().memberId in resource.data.filled) && request.resource.data.filled == resource.data.filled.concat([me().memberId])
-                     && myBookingAfter(b, g).status == 'accepted')
+                     && myBookingAfter(b, g).status == 'accepted'
+                     // taking a cover job also releases the original booking, in the same save
+                     && (resource.data.get('coverFor', null) == null || bookingAfter(b, resource.data.coverFor).get('coveredBy', null) == me().memberId))
                     || (me().memberId in resource.data.filled && request.resource.data.filled == resource.data.filled.removeAll([me().memberId])
                      && myBookingAfter(b, g).status != 'accepted'))));
         allow delete: if isAdmin(b) && practice(b);

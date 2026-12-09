@@ -158,11 +158,13 @@ async function handleNotify(env, body) {
   if (!doc) return [404, { error: 'not found' }];
   // Several weeks paid (or confirmed) together in one payment.
   const docs = [doc];
-  if (Array.isArray(body.paths)) for (const p of body.paths.slice(0, 12)) {
+  // Or several jobs' hours added at once (paths are entries then).
+  const col = body.kind === 'hours' ? '/entries/' : '/weeks/';
+  if (Array.isArray(body.paths)) for (const p of body.paths.slice(0, 31)) {
     if (p === path) continue;
-    if (typeof p !== 'string' || !p.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
+    if (typeof p !== 'string' || !p.startsWith(B + col)) return [400, { error: 'bad path' }];
     const d = await fsGet(env, p);
-    if (!d || d.familyId !== doc.familyId) return [400, { error: 'bad group' }];
+    if (!d || d.familyId !== doc.familyId || (col === '/entries/' && d.memberId !== doc.memberId)) return [400, { error: 'bad group' }];
     docs.push(d);
   }
   const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
@@ -184,6 +186,11 @@ async function handleNotify(env, body) {
   if (body.kind === 'hours' && path.includes('/entries/')) {
     if (!isTheSitter && !isAdmin) return [403, { error: 'not yours' }];
     const h = hoursOf(doc);
+    if (docs.length > 1) {
+      const hs = docs.reduce((t, d) => t + hoursOf(d), 0), amt = docs.reduce((t, d) => t + hoursOf(d) * d.rate, 0), ds = docs.map(d => d.date).sort();
+      jobs = [[[...parents, ...admins, ...watchers], m(`${sitterName} added hours for ${docs.length} jobs 🕒`, `${fmtH(hs)} · ${fmtDay(ds[0])} to ${fmtDay(ds[ds.length - 1])} · ${money(amt)}`)],
+              [followers, m(`${sitterName} added hours at ${famName} 🕒`, `${fmtH(hs)} over ${docs.length} jobs`)]];
+    } else
     jobs = [[[...parents, ...admins, ...watchers], m(`${sitterName} added hours 🕒`, `${fmtH(h)} on ${fmtDay(doc.date)} · ${money(h * doc.rate)}${doc.note ? ' · ' + doc.note : ''}`)],
             [followers, m(`${sitterName} added hours at ${famName} 🕒`, `${fmtH(h)} on ${fmtDay(doc.date)}`)]];
   } else if (body.kind === 'deleted' && path.includes('/entries/')) {
@@ -295,7 +302,8 @@ async function bookingChanged(env, uid, me, B, path) {
   if (!step || step.uid !== uid || Date.now() - step.t > 10 * 60 * 1000 || step.a === 'logged') return [200, { sent: 0 }];
   const bySitter = me.role === 'sitter' && me.memberId === b.memberId;
   const byFamily = me.role === 'admin' || (me.role === 'payer' && me.familyId === b.familyId);
-  if (!bySitter && !byFamily) return [403, { error: 'not yours' }];
+  const byCoverAsker = me.role === 'sitter' && !!b.coverFor && b.coverFrom === me.memberId && step.a === 'requested';   // a sitter asking someone to cover their job
+  if (!bySitter && !byFamily && !byCoverAsker) return [403, { error: 'not yours' }];
   const fam = await fsGet(env, `${B}/families/${b.familyId}`);
   if (fam?.muted) return [200, { sent: 0, muted: true }];
   const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
@@ -322,7 +330,17 @@ async function bookingChanged(env, uid, me, B, path) {
     return bs.filter(x => x && ['requested', 'countered'].includes(x.status)).map(x => members.find(mm => mm.id === x.memberId)).filter(Boolean);
   };
   const tally = offer ? ` (${filled.length} of ${offer.need} filled)` : '';
-  if (step.a === 'requested' || step.a === 'changed')
+  // Cover requests: only the sitters asked hear about it; the family is told once someone takes the job.
+  const from = b.coverFor ? members.find(mm => mm.id === b.coverFrom) : null, fromName = from?.name || 'Another sitter';
+  const fromWatchers = from ? members.filter(mm => mm.role === 'watcher' && (mm.watchIds || []).includes(from.id)) : [];
+  if (b.coverFor && step.a === 'requested')
+    jobs = [[you, m(`${fromName} asked you to cover 🔄`, `${fName} · ${when}${note}${(offer?.sitterIds || []).length > 1 ? ' · first to say yes gets it' : ''}. Tap to answer.`)]];
+  else if (b.coverFor && step.a === 'accepted' && bySitter)
+    jobs = [[[...family, ...watchers, ...fromWatchers], m(`${sName} is covering for ${fromName} 🔄`, `${fName} · ${when}`)],
+            [[from].filter(Boolean), m(`${sName} is covering your job ✅`, `${fName} · ${when}. You're off this one.`)]];
+  else if (b.coverFor && step.a === 'declined' && bySitter)
+    jobs = [[[from].filter(Boolean), m(`${sName} can't cover ❌`, `${fName} · ${when}${note}`)]];
+  else if (step.a === 'requested' || step.a === 'changed')
     jobs = [[you, m(step.a === 'changed' ? `${fName} changed their request 📅` : many ? `${fName} asked you to sit, repeating 🔁` : `${fName} asked you to sit 📅`, `${when}${b.note ? ' · ' + b.note : ''}${step.a === 'requested' ? spots : ''}. Tap to answer.`)],
             [[...watchers, ...admins], m(`${fName} asked ${sName} to sit 📅`, when)]];
   else if (step.a === 'accepted' && bySitter) jobs = [[[...family, ...watchers], m(`${sName} said yes ✅`, `${fName} · ${when}${note}${tally}`)]];
@@ -336,9 +354,9 @@ async function bookingChanged(env, uid, me, B, path) {
     ? [[[...family, ...watchers], m(`${sName} cancelled 🚫`, `${fName} · ${when}${note}`)]]
     : [[you, m(`${fName} cancelled 🚫`, `${when}${note}`)], [[...watchers, ...admins], m(`${fName} cancelled ${sName}'s booking 🚫`, when)]];
   else return [400, { error: 'unknown step' }];
-  if (offer && step.a === 'accepted' && full) jobs.push([await others(), m(`${fName}'s request is filled 👍`, `${when} · someone else said yes first. Thanks anyway!`, false)]);
+  if (offer && step.a === 'accepted' && full) jobs.push([await others(), b.coverFor ? m(`${fName} job is covered 👍`, `${when} · ${sName} said yes first. Thanks anyway!`, false) : m(`${fName}'s request is filled 👍`, `${when} · someone else said yes first. Thanks anyway!`, false)]);
   const wasBooked = [...(b.log || []).slice(0, -1)].reverse().find(l => ['requested', 'changed', 'accepted', 'declined', 'cancelled'].includes(l.a))?.a === 'accepted';
-  if (offer && step.a === 'cancelled' && wasBooked && !full)   // a booked sitter dropped out: tell the others the spot is open again
+  if (offer && !b.coverFor && step.a === 'cancelled' && wasBooked && !full)   // a booked sitter dropped out: tell the others the spot is open again
     jobs.push([await others(), m(`${fName} still needs a sitter 📅`, `${when} · a spot opened up. Tap to answer.`, false)]);
   const done = new Set([uid]), work = [];
   for (const [people, msg] of jobs) for (const p of people) if (p.uid && !p.notifyOff && !done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, msg)); }

@@ -362,8 +362,9 @@ function subscribeBiz() {
     if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
-  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, got: {}, detail: null });
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, coverSrc: {}, got: {}, detail: null });
   const setOffers = d => { st.offers = Object.fromEntries(d.map(x => [x.id, x])); render(); };
+  const coverSub = {};
   const p = st.profile; if (!p) return;
   const set = k => d => {
     if (k === 'entries') { st.deletedEntries = d.filter(x => x.deleted); d = d.filter(x => !x.deleted); }
@@ -419,8 +420,14 @@ function subscribeBiz() {
       store.watch(C('families'), ['sitterIds', 'array-contains', p.memberId], set('families'), onErr),
       store.watch(C('entries'), ['memberId', '==', p.memberId], set('entries'), onErr),
       store.watch(C('weeks'), ['memberId', '==', p.memberId], set('weeks'), onErr),
-      store.watch(C('bookings'), ['memberId', '==', p.memberId], set('bookings'), bkErr),
+      store.watch(C('bookings'), ['memberId', '==', p.memberId], d => { set('bookings')(d); watchCoverSrc(d); }, bkErr),
       store.watch(C('offers'), ['sitterIds', 'array-contains', p.memberId], setOffers, bkErr));
+  }
+  // Cover requests: also follow the original job (someone else's booking), so we know if it's still on offer.
+  // null = gone or no longer shared with us (taken back, cancelled, or covered by someone else).
+  function watchCoverSrc(d) {
+    for (const x of new Set(d.map(b => b.coverFor).filter(Boolean))) if (!(x in coverSub)) { coverSub[x] = true;
+      bizUnsubs.push(store.watchDoc(`${C('bookings')}/${x}`, v => { st.coverSrc[x] = v ? { ...v, id: x } : null; render(); }, () => { st.coverSrc[x] = null; render(); })); }
   }
 }
 
@@ -903,6 +910,8 @@ function activityEvents() {
   for (const b of st.bookings || []) for (const l of b.log || []) { const k = gKey(b, l); if (k) gCount[k] = (gCount[k] || 0) + 1; }
   for (const b of st.bookings || []) for (const l of b.log || []) {
     if (l.a === 'logged') continue;
+    // Families only hear about a cover once someone takes it (the step on the original booking).
+    if (!sitterSide(b) && (['coverAsked', 'uncovered'].includes(l.a) || (b.coverFor && ['requested', 'accepted', 'declined'].includes(l.a)))) continue;
     let title = bkLogText(b, l);
     const k = gKey(b, l);
     if (k && gCount[k] > 1) {
@@ -915,7 +924,7 @@ function activityEvents() {
       }
       if (!isWatcher()) title = { requested: `${who} asked ${n} sitters to sit for ${famName(b.familyId)}${o ? ' · ' + needTxt(o) : ''}`, changed: `${who} changed the open request`, cancelled: `${who} cancelled the open request` }[l.a];
     }
-    ev.push({ t: l.t, actor: l.uid, icon: { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
+    ev.push({ t: l.t, actor: l.uid, icon: l.cover || l.a === 'coverAsked' || l.a === 'uncovered' ? '🔄' : { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
       title, sub: `${fmtDate(parseDT(b.date))} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
   }
   const mine = new Set([me, ...(st.profile.watchIds || [])]);
@@ -972,7 +981,12 @@ const BK = { requested: { t: 'Waiting for answer', c: 'warn' }, countered: { t: 
 const offerOf = b => b?.offerId ? (st.offers || {})[b.offerId] : null;
 const holdsSpot = b => !!offerOf(b)?.filled?.includes(b.memberId);
 const offerFull = o => !!o && (o.filled || []).length >= o.need;
-const bkS = b => b.offerId && ['requested', 'countered'].includes(b.status) && offerFull(offerOf(b)) && !holdsSpot(b) ? 'filled' : b.status;
+/* Cover requests: a booked sitter asks other sitters to take a job. It's an open request (need 1) with coverFor = the original booking.
+   The original sitter stays booked until someone says yes; then the original booking is released (coveredBy = who took it). */
+const coverSrc = b => b?.coverFor ? ((st.bookings || []).find(x => x.id === b.coverFor) ?? st.coverSrc?.[b.coverFor]) : undefined;
+const coverGone = b => { const s = coverSrc(b); return !!b.coverFor && s !== undefined && (!s || s.coverOffer !== b.offerId || (s.status !== 'accepted' && s.coveredBy !== b.memberId)); };
+const bkS = b => b.offerId && ['requested', 'countered'].includes(b.status) && ((offerFull(offerOf(b)) && !holdsSpot(b)) || coverGone(b)) ? 'filled' : b.status;
+const firstName = mid => sitterName(mid).split(' ')[0];
 const groupOf = b => b?.offerId ? (st.bookings || []).filter(x => x.offerId === b.offerId) : b ? [b] : [];
 const needTxt = o => o.need === 1 ? 'first to say yes gets it' : `needs ${o.need} · first ${o.need} to say yes get it`;
 const openGroup = b => familySide(b) && !!b.offerId && !!offerOf(b) && !offerFull(offerOf(b)) && bkS(b) === 'requested';
@@ -1021,15 +1035,21 @@ async function seriesWrite(list, data, a, extra = {}, quiet = false) {
 function bkLogText(b, l) {
   const me = l.uid === st.user.uid, who = me ? 'You' : (l.by || 'Someone');
   const s = sitterSide(b) ? 'you' : sitterName(b.memberId), times = l.start ? `${l.date && l.date !== b.date ? fmtDate(parseDT(l.date)) + ' ' : ''}${bkSpan(l)}` : '';
-  const days = l.series > 1 ? ` (${l.series} days)` : '';
+  const days = l.series > 1 ? ` (${l.series} days)` : '', note = l.note ? ` · "${l.note}"` : '';
+  if (l.a === 'requested' && l.cover) return `${who} asked ${s} to cover this job${note}`;
+  if (l.a === 'coverAsked') return `${who} asked ${joinAnd((l.to || []).map(firstName))} to cover${note}`;
+  if (l.a === 'uncovered') return `${who} took back the cover request`;
+  if (l.a === 'cancelled' && l.cover) return `${who} is covering this job instead of ${sitterSide(b) ? 'you' : firstName(b.memberId)}`;
   return ({ requested: `${who} asked ${s} to sit for ${famName(b.familyId)}${days}`, changed: `${who} changed the request${times ? ' to ' + times : ''}${days}`,
     accepted: l.start ? `${who} OK'd ${times}` : l.of ? `${who} said yes to ${l.series === l.of ? `all ${l.of} days` : `${l.series} of ${l.of} days`}` : `${who} said yes${days}`, declined: `${who} can't make it${days}`, countered: `${who} suggested ${times}`,
     cancelled: `${who} cancelled${days}`, logged: `${who} added the hours` }[l.a] || l.a) + (l.note ? ` · "${l.note}"` : '');
 }
 function bookingRow(b, noDay) {
   const now = bkS(b), o = offerOf(b);
-  const s = (sitterSide(b) && now === 'requested') || (familySide(b) && now === 'countered') ? { t: 'Please answer', c: 'warn' } : (BK[now] || BK.requested);
-  const grp = o && ['requested', 'countered'].includes(now) ? `<div class="sub">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}</div>` : '';
+  const s = (sitterSide(b) && now === 'requested') || (familySide(b) && now === 'countered') ? { t: 'Please answer', c: 'warn' } : b.coveredBy ? { t: `Covered by ${firstName(b.coveredBy)}`, c: 'info' } : (BK[now] || BK.requested);
+  const grp = b.coverFor && ['requested', 'countered'].includes(now) ? `<div class="sub">🔄 Covering for ${esc(firstName(b.coverFrom))}</div>`
+    : o && ['requested', 'countered'].includes(now) ? `<div class="sub">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}</div>`
+    : b.coverOffer && now === 'accepted' ? `<div class="sub">🔄 Asked ${esc(joinAnd((b.coverTo || []).map(firstName)))} to cover</div>` : '';
   const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
   const when = b.status === 'countered' && b.reply ? `${bkSpan(b)} → can do ${bkReplyWhen(b, b.reply)}` : bkSpan(b);
   return `<button class="row" data-act="openBooking" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
@@ -1074,7 +1094,7 @@ function foldRows(list) {
 const shortHM = s => fmtHM(s).replace(':00', '').replace(/\s/g, '').toLowerCase();
 function weekCard() {
   const today = dIn(Date.now()), cur = wkOf(Date.now()), wk = st.schedWk ?? cur, end = addDays(wk, 6);
-  const live = (st.bookings || []).filter(b => ['accepted', 'requested', 'countered'].includes(bkS(b)) && !(b.offerId && b.status !== 'accepted' && offerFull(offerOf(b))));
+  const live = (st.bookings || []).filter(b => ['accepted', 'requested', 'countered'].includes(bkS(b)) && !(b.offerId && b.status !== 'accepted' && offerFull(offerOf(b))) && !(b.coverFor && b.status !== 'accepted' && !sitterSide(b)));
   let rows = '', n = 0;
   for (let i = 0; i < 7; i++) {
     const t = addDays(wk, i), d = dIn(t), day = live.filter(b => b.date === d).sort(bkByTime);
@@ -1096,7 +1116,7 @@ function viewSchedule() {
   let h = isAdmin() || isParent() ? `<button class="btn primary block" data-act="newBooking">📅 Ask a sitter</button>` : '';
   h += weekCard();
   if (need.length) h += `<h3>👋 Needs your answer</h3><div class="list">${foldRows(need).join('')}</div>`;
-  const waiting = all.filter(b => b.date >= today && !need.includes(b) && ['requested', 'countered'].includes(bkS(b))).sort(bkByTime);
+  const waiting = all.filter(b => b.date >= today && !need.includes(b) && ['requested', 'countered'].includes(bkS(b)) && !(b.coverFor && !sitterSide(b))).sort(bkByTime);
   const rows = [], seen = new Set();
   rows.push(...foldRows(waiting.filter(b => b.seriesId)));
   for (const b of waiting.filter(b => !b.seriesId)) {
@@ -1108,7 +1128,8 @@ function viewSchedule() {
   const since = dIn(addDays(Date.now(), -21));
   const toLog = isSitter() ? all.filter(b => sitterSide(b) && b.status === 'accepted' && bkStarted(b) && b.date >= since && !b.entryId).sort(bkByTime) : [];
   const up = all.filter(b => b.status === 'accepted' && b.date >= today && !toLog.includes(b)).sort(bkByTime);
-  if (toLog.length) h += `<h3>🕒 Add your hours</h3><p class="hint" style="margin:0 6px 6px">You were booked for these. Tap one to add the hours you worked (change the times if it ran longer or shorter).</p><div class="list">${toLog.map(bookingRow).join('')}</div>`;
+  if (toLog.length) h += `<h3>🕒 Add your hours</h3><p class="hint" style="margin:0 6px 6px">You were booked for these. Tap one to add the hours you worked (change the times if it ran longer or shorter).</p><div class="list">${toLog.map(bookingRow).join('')}</div>`
+    + (toLog.length > 1 ? `<button class="btn soft block" data-act="logAll">🕒 Add all ${toLog.length} at their booked times</button>` : '');
   h += '<h3>📅 Coming up</h3>';
   if (isSitter() && up.length && !(myMember()?.remind || []).length) h += `<p class="hint" style="margin:0 6px 8px">⏰ Want a reminder before each job? <button class="link" data-tab="account" style="padding:0">Set one up</button></p>`;
   if (!up.length) h += `<p class="muted" style="margin:0 6px">Nothing booked yet.${isSitter() ? ' When a family asks you to sit, it shows up here.' : isWatcher() ? '' : ' Tap Ask a sitter to request a time.'}</p>`;
@@ -1132,16 +1153,23 @@ function bookingSheet(id) {
   let acts = '';
   const ser = b.seriesId ? seriesOf(b) : [], serOpen = ser.filter(x => x.date >= dIn(Date.now()) && x.status === 'requested').length;
   if (mine && b.seriesId && serOpen > 1 && now === 'requested') acts += btn('series', `🔁 Answer all ${serOpen} days at once`, 'primary') + '<p class="hint" style="margin:4px 0 8px">Or answer just this day:</p>';
-  if (mine && now === 'requested' && future) acts += btn('yes', '✅ Yes, I can', 'primary') + btn('but', '💬 Yes, but… (other times or a note)', 'soft') + btn('no', "❌ Can't make it");
+  if (mine && now === 'requested' && future) acts += btn('yes', b.coverFor ? '✅ Yes, I can cover it' : '✅ Yes, I can', 'primary') + (b.coverFor ? '' : btn('but', '💬 Yes, but… (other times or a note)', 'soft')) + btn('no', "❌ Can't make it");
+  const coverOK = (family(b.familyId)?.sitterIds || []).some(x => x !== b.memberId);
+  if (mine && now === 'accepted' && future && b.coverOffer) acts += `<p class="hint" style="margin:8px 0 0">🔄 You asked ${esc(joinAnd((b.coverTo || []).map(firstName)))} to cover. You stay booked until one of them says yes.</p>` + btn('uncover', 'Take back the cover request');
+  else if (mine && now === 'accepted' && future && coverOK) acts += btn('cover', '🔄 Ask someone to cover', 'soft');
   if (mine && now === 'accepted' && future) acts += btn('but', '💬 Suggest a change (day, times or a note)', 'soft') + btn('drop', "Can't make it anymore");
   if (mine && now === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
   if (fam && now === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkReplyWhen(b, b.reply)} works`, 'primary');
-  if (fam && o && famOK && groupOf(b).some(x => ['requested', 'countered', 'accepted'].includes(x.status))) acts += btn('change', '✏️ Change day or time (for everyone asked)', 'soft')
+  if (fam && b.coverFor && now !== 'accepted') { /* a sitter's cover request: the sitters sort it out; the family is told when someone takes it */ }
+  else if (fam && o && !b.coverFor && famOK && groupOf(b).some(x => ['requested', 'countered', 'accepted'].includes(x.status))) acts += btn('change', '✏️ Change day or time (for everyone asked)', 'soft')
     + (now === 'accepted' ? btn('cancelBk', `Cancel ${esc(sitterName(b.memberId).split(' ')[0])}'s booking (opens the spot again)`) : '') + btn('cancelAll', 'Cancel the whole request');
   else if (fam && ['requested', 'countered', 'accepted'].includes(now) && famOK) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', now === 'accepted' ? 'Cancel booking' : 'Cancel request');
-  if (fam && ['declined', 'cancelled', 'countered'].includes(now) && b.date >= dIn(Date.now())) acts += btn('askOther', '📅 Ask someone else', now === 'countered' ? '' : 'primary');
+  if (fam && !b.coveredBy && (!b.coverFor || b.status === 'cancelled') && ['declined', 'cancelled', 'countered'].includes(now) && b.date >= dIn(Date.now())) acts += btn('askOther', '📅 Ask someone else', now === 'countered' ? '' : 'primary');
   if (b.seriesId && !(mine && serOpen > 1 && now === 'requested')) acts += btn('series', `🔁 See all ${ser.length} days${fam ? ' (change or cancel them all)' : ''}`, 'soft');
-  const grp = o ? `<div class="sub" style="margin-top:6px">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}${fam ? ` · ${(o.filled || []).length} of ${o.need} filled` : ''}</div>`
+  const grp = b.coverFor ? `<div class="sub" style="margin-top:6px">🔄 ${mine ? `${esc(firstName(b.coverFrom))} asked you to cover this job` : `Cover for ${esc(firstName(b.coverFrom))}`}${o && o.sitterIds.length > 1 ? ` · asked ${o.sitterIds.length} sitters, first to say yes gets it` : ''}</div>`
+      + (now === 'filled' ? `<div class="name" style="margin-top:8px">${(o?.filled || []).length ? 'Someone else said yes first, so this one is taken. Thanks anyway! 💜' : "This isn't needed anymore."}</div>` : '')
+    : b.coveredBy ? `<div class="sub" style="margin-top:6px">🔄 ${esc(firstName(b.coveredBy))} is covering this job</div>`
+    : o ? `<div class="sub" style="margin-top:6px">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}${fam ? ` · ${(o.filled || []).length} of ${o.need} filled` : ''}</div>`
     + (now === 'filled' ? `<div class="name" style="margin-top:8px">${mine ? 'Someone else said yes first, so this one is taken. Thanks anyway! 💜' : 'The spot was filled by someone else.'}</div>` : '') : '';
   openSheet(`<h2>${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} 📅</h2>
     <p class="sub" style="margin:0">${isSitter() ? '' : esc(famName(b.familyId)) + ' · '}<span class="badge ${s.c}">${s.t}</span></p>
@@ -1165,6 +1193,12 @@ function bookingSheet(id) {
     ok: () => bkUpdate(b, { status: 'accepted', date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'accepted', { date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'Booked! 🎉'),
     change: () => () => requestSheet(b),
     series: () => () => seriesSheet(b),
+    cover: () => () => coverSheet(b),
+    async uncover() {
+      if (!confirm("Take back the cover request? You'll keep this job.")) return false;
+      await store.commit([{ op:'update', path: `${B()}/bookings/${b.id}`, data: { coverOffer: null, coverTo: null, updatedAt: Date.now(), log: bkStep(b, 'uncovered') } }]);
+      toast('Cover request taken back');
+    },
     askOther: () => () => requestSheet(null, { fid: b.familyId, date: b.date, start: b.start, end: b.end, note: b.note, other: b.memberId })
   }, 'bookingView');
 }
@@ -1178,9 +1212,39 @@ async function bkUpdate(b, data, a, extra, msg) {
     }
     if (o && ['requested', 'declined', 'cancelled'].includes(data.status) && has) ops.push({ op:'update', path: op, data: { filled: filled.filter(x => x !== b.memberId), updatedAt: Date.now() } });
   }
+  // Saying yes to a cover request takes the job over: the original sitter's booking is released in the same save.
+  if (b.coverFor && data.status === 'accepted') {
+    const src = coverSrc(b);
+    if (!src || src.status !== 'accepted' || src.coverOffer !== b.offerId) { alert("Sorry, this job isn't up for cover anymore."); return false; }
+    ops.push({ op:'update', path: `${B()}/bookings/${src.id}`, data: { status: 'cancelled', coveredBy: b.memberId, respondedAt: Date.now(), updatedAt: Date.now(), log: bkStep(src, 'cancelled', { cover: b.memberId }) } });
+  }
   try { await store.commit(ops); }
-  catch (e) { if (b.offerId && e?.code === 'permission-denied') { alert('Sorry, that spot was just filled by someone else.'); return false; } throw e; }
-  notify('booking', path); toast(msg);
+  catch (e) { if (b.offerId && e?.code === 'permission-denied') { alert(b.coverFor ? "Sorry, someone else just took this job, or it isn't up for cover anymore." : 'Sorry, that spot was just filled by someone else.'); return false; } throw e; }
+  notify('booking', path); toast(b.coverFor && data.status === 'accepted' ? "It's yours! 🎉" : msg);
+}
+// Sitter: ask other sitters of this family to take a job you're booked for. You stay booked until one says yes.
+function coverSheet(b) {
+  const others = (family(b.familyId)?.sitterIds || []).filter(x => x !== b.memberId);
+  openSheet(`<h2>🔄 Ask someone to cover</h2><p class="sub" style="margin:0">${esc(famName(b.familyId))} · ${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</p>
+    <p class="hint">Everyone you tick gets asked. The first to say yes takes the job, and ${esc(famName(b.familyId))} is told who's coming. Until then, you're still booked.</p>
+    <div class="flex" style="margin:12px 0 4px"><b class="grow">Who?</b>${others.length > 1 ? '<button type="button" class="link" data-act="tickAllCover">Ask everyone</button>' : ''}</div>
+    ${others.map(mid => `<label class="check" style="margin-top:6px"><input type="checkbox" name="c_${mid}" ${others.length === 1 ? 'checked' : ''}> ${esc(sitterName(mid))}</label>`).join('')}
+    <label>Note (optional)<input name="note" maxlength="200" autocomplete="off" placeholder="e.g. I have a game that night, can anyone take it?"></label>
+    ${sheetActions({ save: 'Ask' })}`, {
+    async save(fd) {
+      const mids = others.filter(mid => fd['c_' + mid]); if (!mids.length) { alert('Tick who you want to ask.'); return false; }
+      const now = Date.now(), oid = store.newId(), note = (fd.note || '').trim().slice(0, 200), P = `${B()}/bookings/`;
+      const step = { t: now, by: myName(), uid: st.user.uid, a: 'requested', cover: true, ...(note ? { note } : {}) };
+      const ops = [
+        { op:'update', path: P + b.id, data: { coverOffer: oid, coverTo: mids, updatedAt: now, log: bkStep(b, 'coverAsked', { to: mids, ...(note ? { note } : {}) }) } },
+        { op:'set', path: `${B()}/offers/${oid}`, data: { familyId: b.familyId, need: 1, sitterIds: mids, filled: [], createdBy: st.user.uid, createdAt: now, updatedAt: now, coverFor: b.id, from: b.memberId } },
+        ...mids.map(mid => ({ op:'set', path: `${P}${oid}_${mid}`, data: { familyId: b.familyId, memberId: mid, date: b.date, start: b.start, end: b.end, note: b.note || '',
+          status: 'requested', reply: null, entryId: null, createdBy: st.user.uid, createdByName: myName(), createdAt: now, updatedAt: now,
+          offerId: oid, need: 1, coverFor: b.id, coverFrom: b.memberId, log: [step] } }))];
+      await store.commit(ops); mids.forEach(mid => notify('booking', `${P}${oid}_${mid}`));
+      toast(`Asked ${joinAnd(mids.map(firstName))} to cover 🔄`);
+    }
+  }, 'cover');
 }
 // Sitter: "Yes, but…" / "Can't make it" / "Can't make it anymore"; family: cancel. Each can carry a note.
 // Family: everyone an open request went to, and where each one stands.
@@ -1965,6 +2029,27 @@ const ACT = {
     catch (e) { alert(friendly(e)); }
   },
   openOffer(id) { const b = (st.bookings || []).filter(x => x.offerId === id).sort((a, c) => (a.status === 'cancelled') - (c.status === 'cancelled'))[0]; if (b) offerSheet(b); },
+  // Sitter: add hours for every past booked job at once, at the booked times (each one can still be edited after).
+  async logAll() {
+    const since = dIn(addDays(Date.now(), -21)), mid = st.profile.memberId;
+    const all = (st.bookings || []).filter(b => sitterSide(b) && b.status === 'accepted' && bkStarted(b) && b.date >= since && !b.entryId).sort(bkByTime);
+    const list = all.filter(b => !isLocked(mid, b.familyId, wkKey(parseDT(b.date))));
+    if (!list.length) return alert("Those weeks have already been paid, so hours can't be added there. Ask the family to undo the payment first.");
+    const total = sum(list, entryHours);
+    if (!confirm(`Add hours for ${list.length} jobs at their booked times?\n\n${list.map(b => `${fmtDate(parseDT(b.date))} · ${famName(b.familyId)} · ${bkSpan(b)}`).join('\n')}\n\n${fmtH(total)} in all. You can still edit any of them after.${all.length > list.length ? `\n\n(${all.length - list.length} in an already-paid week are left out.)` : ''}`)) return;
+    const now = Date.now(), ops = [], byFam = {};
+    for (const b of list) {
+      const path = `${B()}/entries/${store.newId()}`;
+      ops.push({ op:'set', path, data: { memberId: mid, familyId: b.familyId, date: b.date, start: b.start, end: b.end, rate: rateFor(mid, b.familyId), note: '', weekKey: wkKey(parseDT(b.date)),
+        createdBy: st.user.uid, createdAt: now, updatedAt: now, history: [] } });
+      ops.push({ op:'update', path: `${B()}/bookings/${b.id}`, data: { entryId: path.split('/').pop(), updatedAt: now, log: bkStep(b, 'logged') } });
+      (byFam[b.familyId] ||= []).push(path);
+    }
+    try { await commitChunks(ops, 40); } catch (e) { return alert(friendly(e)); }
+    for (const paths of Object.values(byFam)) notify('hours', paths[0], paths);   // one message per family
+    toast(`${fmtH(total)} added for ${list.length} jobs 🎉`);
+  },
+  tickAllCover() { sheetForm.querySelectorAll('input[name^="c_"]').forEach(i => i.checked = true); },
   openSeries(id) { const b = (st.bookings || []).find(x => x.id === id); if (b) seriesSheet(b); },
   schedWk(d) { st.schedWk = +d ? addDays(st.schedWk ?? wkOf(Date.now()), +d) : null; render(); },
   schedAll() { st.schedAll = true; render(); },
