@@ -1008,12 +1008,14 @@ const bkDay = date => date === dIn(Date.now()) ? 'Today' : date === dIn(addDays(
 const bkMins = b => { const s = toMin(b.start); let e = toMin(b.end); if (e <= s) e += 1440; return [s, e]; };
 const bkOverlap = (a, b) => { if (a.date !== b.date) return false; const [s1, e1] = bkMins(a), [s2, e2] = bkMins(b); return s1 < e2 && s2 < e1; };
 const bkStarted = b => Date.now() >= parseDT(b.date, b.start);
+// A request can still be answered until the job is over ("can you come now?" sent after the start time).
+const bkEnded = b => Date.now() >= parseDT(b.date, b.end) + (b.end <= b.start ? 864e5 : 0);
 const bkReplyWhen = (b, r) => `${r.date && r.date !== b.date ? bkDay(r.date) + ' ' : ''}${bkSpan(r)}`;
 const bkByTime = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start);
 const familySide = b => isAdmin() || (isParent() && st.profile.familyId === b.familyId);
 const sitterSide = b => isSitter() && b.memberId === st.profile.memberId;
 // Waiting on me: sitters answer requests; parents and admins answer a suggested new time.
-const needsMe = () => (st.bookings || []).filter(b => b.date >= dIn(Date.now()) && ((sitterSide(b) && bkS(b) === 'requested') || (familySide(b) && bkS(b) === 'countered')));
+const needsMe = () => (st.bookings || []).filter(b => b.date >= dIn(Date.now()) && ((sitterSide(b) && bkS(b) === 'requested' && !bkEnded(b)) || (familySide(b) && bkS(b) === 'countered')));
 const bkStep = (b, a, extra = {}) => [...(b?.log || []), { t: Date.now(), by: myName(), uid: st.user.uid, a, ...extra }];
 /* Repeating bookings: one booking per day, sharing a seriesId and a summary: series { days: [0-6], every: 1|2, from, until, count }.
    Each day can still be changed or cancelled on its own; the series screen acts on every upcoming day at once. */
@@ -1168,13 +1170,14 @@ function bookingSheet(id) {
   let acts = '';
   const ser = b.seriesId ? seriesOf(b) : [], serOpen = ser.filter(x => x.date >= dIn(Date.now()) && x.status === 'requested').length;
   if (mine && b.seriesId && serOpen > 1 && now === 'requested') acts += btn('series', `🔁 Answer all ${serOpen} days at once`, 'primary') + '<p class="hint" style="margin:4px 0 8px">Or answer just this day:</p>';
-  if (mine && now === 'requested' && future) acts += btn('yes', b.coverFor ? '✅ Yes, I can cover it' : '✅ Yes, I can', 'primary') + (b.coverFor ? '' : btn('but', '💬 Yes, but… (other times or a note)', 'soft')) + btn('no', "❌ Can't make it");
+  if (mine && now === 'requested' && bkEnded(b)) acts += `<p class="hint" style="margin:8px 0">This time has passed, so there's nothing to answer.</p>`;
+  if (mine && now === 'requested' && !bkEnded(b)) acts += btn('yes', b.coverFor ? '✅ Yes, I can cover it' : '✅ Yes, I can', 'primary') + (b.coverFor ? '' : btn('but', '💬 Yes, but… (other times or a note)', 'soft')) + btn('no', "❌ Can't make it");
   const coverOK = (family(b.familyId)?.sitterIds || []).some(x => x !== b.memberId);
   if (mine && now === 'accepted' && future && b.coverOffer) acts += `<p class="hint" style="margin:8px 0 0">🔄 You asked ${esc(joinAnd((b.coverTo || []).map(firstName)))} to cover. You stay booked until one of them says yes.</p>` + btn('uncover', 'Take back the cover request');
   else if (mine && now === 'accepted' && future && coverOK) acts += btn('cover', '🔄 Ask someone to cover', 'soft');
   if (mine && now === 'accepted' && future) acts += btn('but', '💬 Suggest a change (day, times or a note)', 'soft') + btn('drop', "Can't make it anymore");
   if (mine && now === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
-  if (fam && now === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkReplyWhen(b, b.reply)} works`, 'primary');
+  if (fam && now === 'countered' && !bkEnded(b) && b.reply) acts += btn('ok', `✅ OK, ${bkReplyWhen(b, b.reply)} works`, 'primary');
   if (fam && b.coverFor && now !== 'accepted') { /* a sitter's cover request: the sitters sort it out; the family is told when someone takes it */ }
   else if (fam && o && !b.coverFor && famOK && groupOf(b).some(x => ['requested', 'countered', 'accepted'].includes(x.status))) acts += btn('change', '✏️ Change day or time (for everyone asked)', 'soft')
     + (now === 'accepted' ? btn('cancelBk', `Cancel ${esc(sitterName(b.memberId).split(' ')[0])}'s booking (opens the spot again)`) : '') + btn('cancelAll', 'Cancel the whole request');
