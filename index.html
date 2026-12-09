@@ -1083,10 +1083,11 @@ function replySheet(b, status, all = false) {
 // Ask sheet: with 2+ sitters ticked, ask how many are needed (fewer than all = first to say yes).
 function syncNeed() {
   const box = sheetForm.querySelector('[data-need]'), sel = sheetForm.elements.need; if (!box || !sel) return;
-  const fid = sheetForm.elements.fid?.value, n = sheetForm.querySelectorAll(`[data-fam="${fid}"] input:checked`).length, cur = sel.value || '1';
+  const fid = sheetForm.elements.fid?.value, n = sheetForm.querySelectorAll(`[data-fam="${fid}"] input:checked`).length, cur = sel.value || 'all';
   box.hidden = n < 2; if (n < 2) return;
-  sel.innerHTML = Array.from({ length: n - 1 }, (_, i) => `<option value="${i + 1}">${i + 1} - ${i ? `First ${i + 1} to say yes` : 'First to say yes gets it'}</option>`).join('') + `<option value="all">All ${n} - Book each one</option>`;
-  sel.value = [...sel.options].some(o => o.value === cur) ? cur : '1';
+  sel.innerHTML = `<option value="all">${n === 2 ? 'Both' : 'All ' + n} - Book each one</option>`
+    + Array.from({ length: n - 1 }, (_, i) => `<option value="${i + 1}">${i + 1} - ${i ? `First ${i + 1} to say yes` : 'First to say yes gets it'}</option>`).join('');
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
 }
 // Parent / admin: ask one or more sitters for a time, or change a request.
 function requestSheet(b, pre = {}) {
