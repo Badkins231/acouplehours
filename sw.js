@@ -1,5 +1,5 @@
 // Offline support: try the network first (so updates show up), fall back to the cached copy.
-const CACHE = 'littlehours-v24';
+const CACHE = 'littlehours-v25';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './config.js'];
 
 self.addEventListener('install', e => {
@@ -41,6 +41,7 @@ self.addEventListener('notificationclick', e => {
   const url = (e.notification.data && e.notification.data.url) || './';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const open = list.find(c => c.url.startsWith(self.registration.scope));
-    return open ? open.focus() : self.clients.openWindow(url);
+    if (open) { open.postMessage({ url }); return open.focus(); }   // the app jumps to the tab the notification is about
+    return self.clients.openWindow(url);
   }));
 });

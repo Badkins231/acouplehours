@@ -147,6 +147,7 @@ async function handleNotify(env, body) {
   const B = `businesses/${me.bizId}`;
   const path = String(body.path || '');
   if (body.kind === 'payout') return payoutChanged(env, uid, me, B, path);
+  if (body.kind === 'booking') return bookingChanged(env, uid, me, B, path);
   if (!path.startsWith(B + '/entries/') && !path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
   // Undone weeks are kept with status "unpaid". (Older app versions deleted the week; then its details come from the id.)
   let doc = await fsGet(env, path);
@@ -282,6 +283,48 @@ async function payoutChanged(env, uid, me, B, path) {
   for (const x of to) if (x.uid && !x.notifyOff && !done.has(x.uid)) { done.add(x.uid); work.push(pushToUid(env, x.uid, msg)); }
   const counts = await Promise.all(work);
   return [200, { sent: counts.reduce((a, b) => a + b, 0) }];
+}
+
+// Schedule: a family asked a sitter for a time, the sitter answered, or someone changed or cancelled it.
+const fmtT = t => { const [h, m] = String(t).split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`; };
+async function bookingChanged(env, uid, me, B, path) {
+  if (!path.startsWith(B + '/bookings/')) return [400, { error: 'bad path' }];
+  const b = await fsGet(env, path);
+  if (!b) return [404, { error: 'not found' }];
+  const step = (b.log || []).slice(-1)[0];
+  if (!step || step.uid !== uid || Date.now() - step.t > 10 * 60 * 1000 || step.a === 'logged') return [200, { sent: 0 }];
+  const bySitter = me.role === 'sitter' && me.memberId === b.memberId;
+  const byFamily = me.role === 'admin' || (me.role === 'payer' && me.familyId === b.familyId);
+  if (!bySitter && !byFamily) return [403, { error: 'not yours' }];
+  const fam = await fsGet(env, `${B}/families/${b.familyId}`);
+  if (fam?.muted) return [200, { sent: 0, muted: true }];
+  const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
+  const sitter = members.find(m => m.id === b.memberId), sName = sitter?.name || 'Your sitter', fName = fam?.name || 'A family';
+  const parents = members.filter(m => m.role === 'payer' && m.familyId === b.familyId);
+  const admins = members.filter(m => m.role === 'admin' && (!m.follow || !m.follow.length || m.follow.includes(b.familyId)));
+  const watchers = members.filter(m => m.role === 'watcher' && (m.watchIds || []).includes(b.memberId));
+  const family = [...parents, ...admins], you = [sitter].filter(Boolean);
+  const when = `${fmtDay(b.date)} · ${fmtT(b.start)}–${fmtT(b.end)}`, note = step.note ? ` · "${step.note}"` : '';
+  const m = (title, text) => ({ title, body: text, url: APP_URL + '?tab=schedule' });
+  let jobs;
+  if (step.a === 'requested' || step.a === 'changed')
+    jobs = [[you, m(step.a === 'changed' ? `${fName} changed their request 📅` : `${fName} asked you to sit 📅`, `${when}${b.note ? ' · ' + b.note : ''}. Tap to answer.`)],
+            [[...watchers, ...admins], m(`${fName} asked ${sName} to sit 📅`, when)]];
+  else if (step.a === 'accepted' && bySitter) jobs = [[[...family, ...watchers], m(`${sName} said yes ✅`, `${fName} · ${when}${note}`)]];
+  else if (step.a === 'accepted') jobs = [[you, m(`${fName} OK'd your time ✅`, `You're booked: ${when}`)], [[...watchers, ...admins], m(`${sName} is booked with ${fName} ✅`, when)]];
+  else if (step.a === 'countered') {
+    const r = b.reply || {};
+    jobs = [[family, m(`${sName} suggested a different time 💬`, `${fmtDay(b.date)} · can do ${fmtT(r.start)}–${fmtT(r.end)} (you asked ${fmtT(b.start)}–${fmtT(b.end)})${note}. Tap to answer.`)],
+            [watchers, m(`${sName} suggested a different time to ${fName} 💬`, fmtDay(b.date))]];
+  } else if (step.a === 'declined') jobs = [[family, m(`${sName} can't make it ❌`, `${when}${note}`)], [watchers, m(`${sName} said no to ${fName}`, when)]];
+  else if (step.a === 'cancelled') jobs = bySitter
+    ? [[[...family, ...watchers], m(`${sName} cancelled 🚫`, `${fName} · ${when}${note}`)]]
+    : [[you, m(`${fName} cancelled 🚫`, `${when}${note}`)], [[...watchers, ...admins], m(`${fName} cancelled ${sName}'s booking 🚫`, when)]];
+  else return [400, { error: 'unknown step' }];
+  const done = new Set([uid]), work = [];
+  for (const [people, msg] of jobs) for (const p of people) if (p.uid && !p.notifyOff && !done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, msg)); }
+  const counts = await Promise.all(work);
+  return [200, { sent: counts.reduce((a, c) => a + c, 0) }];
 }
 
 // Hourly: on the last day of each group's pay week at 6pm (group's own time zone), remind sitters.

@@ -52,6 +52,12 @@ service cloud.firestore {
         || (resource.data.get('paidTo', null) != null && inBiz(b) && me().memberId == resource.data.paidTo);
     }
     function addsOneLogStep() { return keepsList('log') && newList('log').size() == oldList('log').size() + 1; }
+    // Schedule requests: every step is added to the log by the person who took it.
+    function lastStepMine() { return newList('log').size() > 0 && newList('log')[newList('log').size() - 1].uid == request.auth.uid; }
+    function validBooking(d) {
+      return d.memberId is string && d.familyId is string && d.date is string && d.date.size() == 10 && d.start is string && d.end is string
+        && d.note is string && d.note.size() <= 200 && d.status in ['requested', 'countered', 'accepted', 'declined', 'cancelled'];
+    }
     function validEntry(d) {
       return d.memberId is string && d.familyId is string && d.date is string && d.start is string && d.end is string
         && d.weekKey is string && d.rate is number && d.note is string && d.note.size() <= 200;
@@ -153,6 +159,28 @@ service cloud.firestore {
                   || (resource.data.status == 'accepted' && request.resource.data.status in ['paid', 'disputed']))
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'comment', 'respondedAt', 'log'])));
         allow delete: if isAdmin(b) && practice(b);   // otherwise "Undo paid" sets the week back to unpaid instead, keeping its log
+      }
+
+      // Schedule: a parent (or admin) asks a sitter for a time; the sitter says yes, no, or suggests other times.
+      match /bookings/{k} {
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId);
+        allow create: if validBooking(request.resource.data) && request.resource.data.status == 'requested'
+          && request.resource.data.createdBy == request.auth.uid && newList('log').size() == 1 && lastStepMine()
+          && request.resource.data.memberId in fam(b, request.resource.data.familyId).sitterIds
+          && (isAdmin(b) || isParentOf(b, request.resource.data.familyId));
+        allow update: if validBooking(request.resource.data) && addsOneLogStep() && lastStepMine()
+          && request.resource.data.familyId == resource.data.familyId && request.resource.data.memberId == resource.data.memberId
+          && request.resource.data.createdBy == resource.data.createdBy && request.resource.data.createdAt == resource.data.createdAt
+          && (isAdmin(b)
+            || (isParentOf(b, resource.data.familyId)
+                && request.resource.data.get('entryId', null) == resource.data.get('entryId', null)
+                && request.resource.data.status in ['requested', 'accepted', 'cancelled']
+                && (request.resource.data.status != 'accepted' || resource.data.status == 'countered'))
+            || (isSitter(b, resource.data.memberId)
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'respondedAt', 'updatedAt', 'log', 'entryId'])
+                && ((resource.data.status == 'requested' && request.resource.data.status in ['accepted', 'declined', 'countered'])
+                    || (resource.data.status == 'accepted' && request.resource.data.status in ['accepted', 'cancelled']))));
+        allow delete: if isAdmin(b) && practice(b);
       }
     }
   }

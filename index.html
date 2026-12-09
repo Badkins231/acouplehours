@@ -84,6 +84,8 @@ div.row{cursor:default}
 .badge.info{background:var(--sky-2);color:var(--sky)}
 .badge.bad{background:var(--danger-2);color:var(--danger)}
 .badge.warn{background:var(--sun-2);color:var(--sun)}
+.tabs button{position:relative}
+.tabs .dot{position:absolute;top:1px;left:calc(50% + 6px);min-width:17px;height:17px;line-height:17px;padding:0 4px;border-radius:999px;background:var(--pink);color:#fff;font-size:10px;font-weight:800}
 .note{font-size:14px;padding:10px 12px;border-radius:14px;margin-top:10px}
 .note.bad{background:var(--danger-2);color:var(--danger)}
 .note.warn{background:var(--sun-2);color:var(--sun)}
@@ -282,7 +284,8 @@ function localStore() {
 }
 
 /* ---------- app state ---------- */
-const st = { user: null, profile: undefined, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: null, detail: null };
+const st = { user: null, profile: undefined, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: new URLSearchParams(location.search).get('tab'), detail: null, bookings: [] };
+if (new URLSearchParams(location.search).has('tab')) { const u = new URL(location.href); u.searchParams.delete('tab'); history.replaceState(null, '', u.pathname + u.search); }
 let curWk = null;       // start (ms) of the week being viewed
 let store, bizUnsubs = [], userUnsub = null;
 const isAdmin = () => st.profile?.role === 'admin';
@@ -339,6 +342,7 @@ function startSession(u) {
   render();
 }
 let retries = 0;
+const bkErr = e => console.warn('bookings', e?.code || e);
 function subscribeBiz() {
   bizUnsubs.forEach(f => f()); bizUnsubs = [];
   // Right after joining, the server can briefly refuse reads; retry a few times instead of getting stuck.
@@ -346,7 +350,7 @@ function subscribeBiz() {
     if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
-  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], got: {}, detail: null });
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], got: {}, detail: null });
   const p = st.profile; if (!p) return;
   const set = k => d => {
     if (k === 'entries') { st.deletedEntries = d.filter(x => x.deleted); d = d.filter(x => !x.deleted); }
@@ -364,24 +368,26 @@ function subscribeBiz() {
   if (p.role === 'sitter' || p.role === 'watcher') bizUnsubs.push(store.watch(C('weeks'), ['paidTo', '==', p.memberId], d => { st.toMe = d; render(); }, () => {}));
   if (p.role === 'admin') {
     for (const c of ['members', 'families', 'entries', 'weeks']) bizUnsubs.push(store.watch(C(c), null, set(c), onErr));
+    bizUnsubs.push(store.watch(C('bookings'), null, set('bookings'), bkErr));
     return;
   }
   if (p.role === 'watcher') {   // a sitter's parent: read-only view of the sitters they're linked to
-    const ids = p.watchIds || [], kids = {}, ent = {}, wks = {}, fams = {}, famSub = {};
+    const ids = p.watchIds || [], kids = {}, ent = {}, wks = {}, bks = {}, fams = {}, famSub = {};
     let mine = [];
     const pub = () => {
       const E = Object.values(ent).flat(), Wk = Object.values(wks).flat();
-      Object.assign(st, { members: [...mine, ...Object.values(kids)], entries: E.filter(x => !x.deleted), deletedEntries: E.filter(x => x.deleted), weeks: Wk.filter(x => x.status !== 'unpaid'), allWeeks: Wk, families: Object.values(fams) });
+      Object.assign(st, { members: [...mine, ...Object.values(kids)], entries: E.filter(x => !x.deleted), deletedEntries: E.filter(x => x.deleted), weeks: Wk.filter(x => x.status !== 'unpaid'), allWeeks: Wk, families: Object.values(fams), bookings: Object.values(bks).flat() });
       render();
     };
-    const needFams = () => { for (const fid of new Set([...st.entries, ...st.weeks].map(x => x.familyId))) if (fid && !famSub[fid]) {
+    const needFams = () => { for (const fid of new Set([...st.entries, ...st.weeks, ...st.bookings].map(x => x.familyId))) if (fid && !famSub[fid]) {
       famSub[fid] = true; bizUnsubs.push(store.watchDoc(`${C('families')}/${fid}`, d => { if (d) fams[fid] = d; else delete fams[fid]; pub(); }, () => {})); } };
     st.got.families = true;
     bizUnsubs.push(store.watch(C('members'), ['uid', '==', st.user.uid], d => { mine = d; st.got.members = true; pub(); }, onErr));
     for (const id of ids) bizUnsubs.push(
       store.watchDoc(`${C('members')}/${id}`, d => { if (d) kids[id] = d; else delete kids[id]; pub(); }, () => {}),
       store.watch(C('entries'), ['memberId', '==', id], d => { ent[id] = d; pub(); needFams(); }, onErr),
-      store.watch(C('weeks'), ['memberId', '==', id], d => { wks[id] = d; pub(); needFams(); }, onErr));
+      store.watch(C('weeks'), ['memberId', '==', id], d => { wks[id] = d; pub(); needFams(); }, onErr),
+      store.watch(C('bookings'), ['memberId', '==', id], d => { bks[id] = d; pub(); needFams(); }, bkErr));
     return;
   }
   bizUnsubs.push(store.watch(C('members'), ['uid', '==', st.user.uid], set('members'), onErr));
@@ -389,12 +395,14 @@ function subscribeBiz() {
     bizUnsubs.push(
       store.watchDoc(`${C('families')}/${p.familyId}`, d => set('families')(d ? [d] : []), onErr),
       store.watch(C('entries'), ['familyId', '==', p.familyId], set('entries'), onErr),
-      store.watch(C('weeks'), ['familyId', '==', p.familyId], set('weeks'), onErr));
+      store.watch(C('weeks'), ['familyId', '==', p.familyId], set('weeks'), onErr),
+      store.watch(C('bookings'), ['familyId', '==', p.familyId], set('bookings'), bkErr));
   } else {
     bizUnsubs.push(
       store.watch(C('families'), ['sitterIds', 'array-contains', p.memberId], set('families'), onErr),
       store.watch(C('entries'), ['memberId', '==', p.memberId], set('entries'), onErr),
-      store.watch(C('weeks'), ['memberId', '==', p.memberId], set('weeks'), onErr));
+      store.watch(C('weeks'), ['memberId', '==', p.memberId], set('weeks'), onErr),
+      store.watch(C('bookings'), ['memberId', '==', p.memberId], set('bookings'), bkErr));
   }
 }
 
@@ -406,13 +414,14 @@ const ICON = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5.5h4V20"/>',
   team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5c2.6.2 4.4 2 5 5"/>',
   pulse: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+  sched: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="m9 15.5 2 2 4-4"/>',
   gear: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'
 };
 const TABS = {
-  admin: [['overview','Overview','pay'], ['families','Families','home'], ['people','People','team'], ['activity','Activity','pulse'], ['settings','Settings','gear']],
-  payer: [['overview','Pay','pay'], ['activity','Activity','pulse'], ['account','Account','gear']],
-  sitter: [['hours','My Hours','clock'], ['history','History','cal'], ['activity','Activity','pulse'], ['account','Account','gear']],
-  watcher: [['watch','Hours','clock'], ['activity','Activity','pulse'], ['account','Account','gear']]
+  admin: [['overview','Overview','pay'], ['schedule','Schedule','sched'], ['families','Families','home'], ['people','People','team'], ['activity','Activity','pulse'], ['settings','Settings','gear']],
+  payer: [['overview','Pay','pay'], ['schedule','Schedule','sched'], ['activity','Activity','pulse'], ['account','Account','gear']],
+  sitter: [['hours','My Hours','clock'], ['schedule','Schedule','sched'], ['history','History','cal'], ['activity','Activity','pulse'], ['account','Account','gear']],
+  watcher: [['watch','Hours','clock'], ['schedule','Schedule','sched'], ['activity','Activity','pulse'], ['account','Account','gear']]
 };
 const demoNote = () => (!LS.ok ? `<div class="demo" style="background:var(--danger-2);color:var(--danger)"><b>This browser is blocking saving</b> (private mode or an app preview). Open the link in Safari or Chrome instead.</div>` : '')
   + (store.demo ? `<div class="demo"><b>Demo mode:</b> works on this one device only. To use it on several phones, connect Firebase (see SETUP.md).</div>` : '');
@@ -473,7 +482,7 @@ async function testPush() {
 // Clear the number on the Home Screen icon when the app is opened.
 const clearBadge = () => { try { navigator.clearAppBadge?.(); } catch {} };
 clearBadge(); document.addEventListener('visibilitychange', () => { if (!document.hidden) clearBadge(); });
-const pushWhat = () => isWatcher() ? 'when your sitter adds hours or gets paid' : isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters add hours or reply to a payment';
+const pushWhat = () => isWatcher() ? 'when your sitter adds hours or gets paid' : isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when a family asks you to sit or you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters answer your requests, add hours or reply to a payment';
 function pushCard() {
   if (!pushReady()) return '';
   if (!pushCapable() || !standalone()) return `<div class="card"><div class="name">🔔 Notifications</div><p class="sub" style="margin:4px 0 0">To get notifications, add Little Hours to your Home Screen (Safari: Share → Add to Home Screen) and open it from the icon.</p></div>`;
@@ -663,6 +672,7 @@ function viewOverview() {   // admin + parent
   const key = dIn(curWk);
   let h = isAdmin() ? gettingStarted() : '';
   if (isAdmin() && st.biz && !st.biz.live) h += `<p class="hint center" style="margin:0 0 10px">🧪 Practice mode · clear test data and go live in Settings</p>`;
+  h += nextUpCard();
   h += weekNav();
   const fams = [...st.families].sort(byName);
   if (isParent() && !fams.length) return h + empty('🏡', 'Almost there', 'Your admin still needs to finish setting up your family.');
@@ -698,7 +708,9 @@ function viewDetail() {
   const { mid, fid } = st.detail;
   let h = `<button class="back" data-act="back">‹ Back</button>
     <div class="flex" style="margin:6px 0 4px">${avatar(sitterName(mid), 52)}<div class="grow"><div class="name" style="font-size:22px">${esc(sitterName(mid))}</div>
-    <div class="sub">${esc(kindOf(mid))} for ${esc(famName(fid))} · ${money(rateFor(mid, fid))}/hr</div></div></div>` + weekNav() + pairBlock(mid, fid);
+    <div class="sub">${esc(kindOf(mid))} for ${esc(famName(fid))} · ${money(rateFor(mid, fid))}/hr</div></div></div>`
+    + (isAdmin() || isParent() ? `<button class="btn primary block" data-act="newBooking" data-mid="${mid}" data-fid="${fid}">📅 Ask ${esc(sitterName(mid).split(' ')[0])} to sit</button>` : '')
+    + weekNav() + pairBlock(mid, fid);
   if (isAdmin()) h += `<button class="btn soft block" data-act="addEntry" data-mid="${mid}" data-fid="${fid}">+ Add hours</button>`;
   return h + '<h3>Work history</h3>' + historyRows(pairsOf(x => x.memberId === mid && x.familyId === fid));
 }
@@ -741,7 +753,7 @@ function viewHours() {   // sitter
   let h = weekNav() + `<div class="card hero"><div class="sub">Earned this week</div><div class="big">${money(sum(all, s => s.amount))}</div>
     <div class="sub">${fmtH(sum(all, s => s.hours))}</div>
     ${st.families.length ? `<button class="btn white block" data-act="addEntry" style="margin-bottom:0">+ Add hours</button>` : ''}</div>`;
-  h += toMeCard();
+  h += toMeCard() + nextUpCard();
   for (const fid of fids.sort((a, b) => famName(a).localeCompare(famName(b)))) h += `<h3>🏡 ${esc(famName(fid))}</h3>` + pairBlock(me.id, fid);
   return h;
 }
@@ -756,7 +768,7 @@ function viewHistory() {   // sitter
 
 function viewWatch() {   // sitter's parent: read-only
   const key = dIn(curWk), ids = st.profile.watchIds || [];
-  let h = toMeCard() + weekNav();
+  let h = toMeCard() + nextUpCard() + weekNav();
   for (const mid of ids) {
     const pairs = pairsOf(x => x.memberId === mid && x.weekKey === key), sums = pairs.map(p => pairSummary(mid, p.fid, key));
     h += `<h3>${esc(sitterName(mid))}</h3>`;
@@ -803,6 +815,11 @@ function activityEvents() {
     else if (l.a === 'unconfirmed') ev.push({ ...base, icon: '⏪', title: `${who(w.memberId)} took back the confirmation for ${f}`, sub: wk });
     else if (l.a === 'disputed') ev.push({ ...base, icon: '↩️', title: `${who(w.memberId)} sent back the payment from ${f}`, sub: wk + (l.note ? ` · "${l.note}"` : '') });
   }
+  for (const b of st.bookings || []) for (const l of b.log || []) {
+    if (l.a === 'logged') continue;
+    ev.push({ t: l.t, icon: { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
+      title: bkLogText(b, l), sub: `${fmtDate(parseDT(b.date))} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
+  }
   const mine = new Set([me, ...(st.profile.watchIds || [])]);
   const relevant = id => isAdmin() || mine.has(id) || payout(id).payTo === me || isParent() && st.families.some(f => (f.sitterIds || []).some(s => s === id || receiverOf(s) === id));
   for (const [id, p] of Object.entries(st.payouts || {})) if (relevant(id)) for (const x of p.history || [])
@@ -845,24 +862,181 @@ function viewAccount() {   // parent + sitter + sitter's parent
   return h + pushCard() + themeCard() + recordsCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
+/* ---------- Schedule: a parent asks a sitter for a time; the sitter says yes, no, or suggests a change ----------
+   bookings/{id}: { familyId, memberId, date, start, end, note, status, reply: { start, end } | null, entryId, createdBy, log: [{ t, by, uid, a, ... }] }
+   status: requested → accepted | declined | countered (→ accepted when the family OKs the new time) · either side can cancel. */
+const BK = { requested: { t: 'Waiting for answer', c: 'warn' }, countered: { t: 'New time suggested', c: 'info' },
+  accepted: { t: 'Booked ✓', c: 'ok' }, declined: { t: "Can't make it", c: 'bad' }, cancelled: { t: 'Cancelled', c: '' } };
+const bkSpan = b => `${fmtHM(b.start)} – ${fmtHM(b.end)}`;
+const bkDay = date => date === dIn(Date.now()) ? 'Today' : date === dIn(addDays(Date.now(), 1)) ? 'Tomorrow' : fmtDate(parseDT(date));
+const bkMins = b => { const s = toMin(b.start); let e = toMin(b.end); if (e <= s) e += 1440; return [s, e]; };
+const bkOverlap = (a, b) => { if (a.date !== b.date) return false; const [s1, e1] = bkMins(a), [s2, e2] = bkMins(b); return s1 < e2 && s2 < e1; };
+const bkByTime = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start);
+const familySide = b => isAdmin() || (isParent() && st.profile.familyId === b.familyId);
+const sitterSide = b => isSitter() && b.memberId === st.profile.memberId;
+// Waiting on me: sitters answer requests; parents and admins answer a suggested new time.
+const needsMe = () => (st.bookings || []).filter(b => b.date >= dIn(Date.now()) && ((sitterSide(b) && b.status === 'requested') || (familySide(b) && b.status === 'countered')));
+const bkStep = (b, a, extra = {}) => [...(b?.log || []), { t: Date.now(), by: myName(), uid: st.user.uid, a, ...extra }];
+function bkLogText(b, l) {
+  const me = l.uid === st.user.uid, who = me ? 'You' : (l.by || 'Someone');
+  const s = sitterSide(b) ? 'you' : sitterName(b.memberId), times = l.start ? `${l.date && l.date !== b.date ? fmtDate(parseDT(l.date)) + ' ' : ''}${bkSpan(l)}` : '';
+  return ({ requested: `${who} asked ${s} to sit for ${famName(b.familyId)}`, changed: `${who} changed the request${times ? ' to ' + times : ''}`,
+    accepted: l.start ? `${who} OK'd ${times}` : `${who} said yes`, declined: `${who} can't make it`, countered: `${who} suggested ${times}`,
+    cancelled: `${who} cancelled`, logged: `${who} added the hours` }[l.a] || l.a) + (l.note ? ` · "${l.note}"` : '');
+}
+function bookingRow(b, noDay) {
+  const s = (sitterSide(b) && b.status === 'requested') || (familySide(b) && b.status === 'countered') ? { t: 'Please answer', c: 'warn' } : (BK[b.status] || BK.requested);
+  const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
+  const when = b.status === 'countered' && b.reply ? `${bkSpan(b)} → can do ${bkSpan(b.reply)}` : bkSpan(b);
+  return `<button class="row" data-act="openBooking" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
+    <div class="sub">${noDay ? "" : esc(bkDay(b.date)) + " · "}${esc(when)}</div>${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
+}
+// Small "what's next" card on the home tabs.
+function nextUpCard() {
+  const today = dIn(Date.now()), need = needsMe();
+  const up = (st.bookings || []).filter(b => b.status === 'accepted' && b.date >= today).sort(bkByTime);
+  if (!need.length && !up.length) return '';
+  const n = up[0], label = n ? `${isSitter() ? famName(n.familyId) : sitterName(n.memberId)} · ${bkDay(n.date)} ${bkSpan(n)}` : '';
+  return `<div class="card flex" data-tab="schedule" style="cursor:pointer"><div style="font-size:26px">📅</div><div class="grow">
+    ${need.length ? `<div class="name">${need.length} ${isSitter() ? `new request${need.length > 1 ? 's' : ''} to answer` : `new time${need.length > 1 ? 's' : ''} suggested`}</div>` : ''}
+    ${n ? `<div class="${need.length ? 'sub' : 'name'}">Next: ${esc(label)}</div>` : ''}${up.length > 1 ? `<div class="sub">+ ${up.length - 1} more booked</div>` : ''}</div><span class="chev">›</span></div>`;
+}
+function viewSchedule() {
+  const today = dIn(Date.now()), all = st.bookings || [], need = needsMe().sort(bkByTime);
+  let h = isAdmin() || isParent() ? `<button class="btn primary block" data-act="newBooking">📅 Ask a sitter</button>` : '';
+  if (need.length) h += `<h3>👋 Needs your answer</h3><div class="list">${need.map(bookingRow).join('')}</div>`;
+  const waiting = all.filter(b => b.date >= today && !need.includes(b) && ['requested', 'countered'].includes(b.status)).sort(bkByTime);
+  if (waiting.length) h += `<h3>⏳ Waiting for an answer</h3><div class="list">${waiting.map(bookingRow).join('')}</div>`;
+  const up = all.filter(b => b.status === 'accepted' && b.date >= today).sort(bkByTime);
+  h += '<h3>📅 Coming up</h3>';
+  if (!up.length) h += `<p class="muted" style="margin:0 6px">Nothing booked yet.${isSitter() ? ' When a family asks you to sit, it shows up here.' : isWatcher() ? '' : ' Tap Ask a sitter to request a time.'}</p>`;
+  let day = null;
+  for (const b of up) { if (b.date !== day) { h += `${day ? '</div>' : ''}<p class="sub" style="margin:12px 6px 4px;font-weight:800">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</p><div class="list">`; day = b.date; } h += bookingRow(b, true); }
+  if (day) h += '</div>';
+  const since = dIn(addDays(Date.now(), -21));
+  const toLog = isSitter() ? all.filter(b => sitterSide(b) && b.status === 'accepted' && b.date < today && b.date >= since && !b.entryId).sort(bkByTime) : [];
+  if (toLog.length) h += `<h3>🕒 Add your hours</h3><p class="hint" style="margin:0 6px 6px">You were booked for these. Tap one to add the hours you worked.</p><div class="list">${toLog.map(bookingRow).join('')}</div>`;
+  const past = all.filter(b => !toLog.includes(b) && ((b.date < today && b.date >= since) || (b.date >= today && ['declined', 'cancelled'].includes(b.status)))).sort((a, b) => bkByTime(b, a));
+  if (past.length) h += `<h3>Earlier & cancelled</h3><div class="list">${past.slice(0, 30).map(bookingRow).join('')}</div>`;
+  return h;
+}
+function bookingSheet(id) {
+  const b = (st.bookings || []).find(x => x.id === id); if (!b) return;
+  const s = BK[b.status] || BK.requested, mine = sitterSide(b), fam = familySide(b), future = b.date >= dIn(Date.now());
+  const clash = mine ? (st.bookings || []).filter(x => x.id !== b.id && x.status === 'accepted' && x.memberId === b.memberId && bkOverlap(x, b)) : [];
+  const btn = (v, label, cls = '') => `<button class="btn ${cls} block" value="${v}" formnovalidate>${label}</button>`;
+  const lastNote = [...(b.log || [])].reverse().find(l => ['declined', 'cancelled'].includes(l.a))?.note;
+  let acts = '';
+  if (mine && b.status === 'requested' && future) acts += btn('yes', '✅ Yes, I can', 'primary') + btn('but', '💬 Yes, but… (other times or a note)', 'soft') + btn('no', "❌ Can't make it");
+  if (mine && b.status === 'accepted' && future) acts += btn('drop', "Can't make it anymore");
+  if (mine && b.status === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
+  if (fam && b.status === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkSpan(b.reply)} works`, 'primary');
+  if (fam && ['requested', 'countered', 'accepted'].includes(b.status) && future) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', b.status === 'accepted' ? 'Cancel booking' : 'Cancel request');
+  openSheet(`<h2>${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} 📅</h2>
+    <p class="sub" style="margin:0">${isSitter() ? '' : esc(famName(b.familyId)) + ' · '}<span class="badge ${s.c}">${s.t}</span></p>
+    <div class="card" style="margin:12px 0"><div class="name">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</div>
+      <div class="sub" style="font-size:16px">${esc(bkSpan(b))} · ${fmtH(entryHours(b))}</div>
+      ${b.note ? `<div class="sub" style="margin-top:4px">📝 ${esc(b.note)}</div>` : ''}
+      ${b.status === 'countered' && b.reply ? `<div class="name" style="margin-top:10px">💬 ${esc(sitterSide(b) ? 'You' : sitterName(b.memberId))} can do ${esc(bkSpan(b.reply))}</div>${b.reply.note ? `<div class="sub">"${esc(b.reply.note)}"</div>` : ''}` : ''}
+      ${['declined', 'cancelled'].includes(b.status) && lastNote ? `<div class="sub" style="margin-top:8px">"${esc(lastNote)}"</div>` : ''}</div>
+    ${clash.length ? `<p class="formmsg" style="display:block">⚠️ You're already booked then: ${esc(clash.map(x => famName(x.familyId) + ' ' + bkSpan(x)).join(', '))}</p>` : ''}
+    ${acts}
+    <h3 style="margin-left:0">History</h3>${(b.log || []).map(l => `<div class="sub" style="margin:4px 0">• ${esc(bkLogText(b, l))} · ${new Date(l.t).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })}</div>`).join('')}
+    <div class="actions"><button class="btn" value="cancel" formnovalidate>Close</button></div>`, {
+    yes: () => bkUpdate(b, { status: 'accepted', reply: null, respondedAt: Date.now() }, 'accepted', {}, 'Booked! 🎉'),
+    but: () => () => replySheet(b, 'countered'),
+    no: () => () => replySheet(b, 'declined'),
+    drop: () => () => replySheet(b, 'cancelled'),
+    cancelBk: () => () => replySheet(b, 'cancelled'),
+    log: () => () => entrySheet(null, b.memberId, b.familyId, { date: b.date, start: b.start, end: b.end, bid: b.id }),
+    ok: () => bkUpdate(b, { status: 'accepted', start: b.reply.start, end: b.reply.end }, 'accepted', { start: b.reply.start, end: b.reply.end }, 'Booked! 🎉'),
+    change: () => () => requestSheet(b)
+  }, 'bookingView');
+}
+async function bkUpdate(b, data, a, extra, msg) {
+  const path = `${B()}/bookings/${b.id}`;
+  await store.commit([{ op:'update', path, data: { ...data, updatedAt: Date.now(), log: bkStep(b, a, extra) } }]);
+  notify('booking', path); toast(msg);
+}
+// Sitter: "Yes, but…" / "Can't make it" / "Can't make it anymore"; family: cancel. Each can carry a note.
+function replySheet(b, status) {
+  const counter = status === 'countered', title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : '🚫 Cancel';
+  openSheet(`<h2>${title}</h2><p class="sub" style="margin:0">${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} · ${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</p>
+    ${counter ? `<p class="hint">Change the times to what works for you, and/or add a note.</p>
+      <div class="two"><label>I can start<input type="time" name="start" required value="${b.start}"></label><label>I can stay until<input type="time" name="end" required value="${b.end}"></label></div>` : ''}
+    <label>Note${counter ? '' : ' (optional)'}<input name="note" maxlength="200" autocomplete="off" placeholder="${counter ? 'e.g. I have practice until 6:30' : status === 'declined' ? 'e.g. Sorry, I have a game that night' : 'e.g. Plans changed'}"></label>
+    ${sheetActions({ save: counter || status === 'declined' ? 'Send' : 'Cancel it' })}`, {
+    async save(fd) {
+      const note = (fd.note || '').trim().slice(0, 200);
+      if (!counter) return bkUpdate(b, { status, respondedAt: Date.now() }, status, note ? { note } : {}, status === 'declined' ? 'Sent' : 'Cancelled');
+      if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
+      if (fd.start === b.start && fd.end === b.end && !note) { alert('Change a time or add a note.'); return false; }
+      if (fd.start === b.start && fd.end === b.end) return bkUpdate(b, { status: 'accepted', reply: null, respondedAt: Date.now() }, 'accepted', { note }, 'Booked! 🎉');   // just a note: that's a yes
+      return bkUpdate(b, { status, reply: { start: fd.start, end: fd.end, note }, respondedAt: Date.now() }, 'countered', { start: fd.start, end: fd.end, note }, 'Sent 💬');
+    }
+  }, 'bookingReply');
+}
+// Parent / admin: ask one or more sitters for a time, or change a request.
+function requestSheet(b, pre = {}) {
+  const admin = isAdmin(), fams = admin ? [...st.families].sort(byName) : st.families.filter(f => f.id === st.profile.familyId);
+  let fid = b?.familyId ?? pre.fid ?? (admin ? LS.getItem('lh.bookFam') : null) ?? fams[0]?.id;
+  if (!fams.some(f => f.id === fid)) fid = fams[0]?.id;
+  if (!fid) return alert(admin ? 'Add a family first.' : 'Your admin still needs to set up your family.');
+  let last = {}; try { last = JSON.parse(LS.getItem('lh.lastBook') || '{}'); } catch {}
+  const boxes = fams.flatMap(f => (f.sitterIds || []).map(mid => `<label class="check" data-fam="${f.id}" style="margin-top:6px" ${f.id === fid ? '' : 'hidden'}><input type="checkbox" name="s_${f.id}_${mid}" ${mid === pre.mid && f.id === fid ? 'checked' : ''}> ${esc(sitterName(mid))}</label>`)).join('');
+  openSheet(`<h2>${b ? 'Change the request' : 'Ask a sitter'} 📅</h2>
+    ${b ? `<p class="sub" style="margin:0">${esc(sitterName(b.memberId))} · ${esc(famName(b.familyId))}</p>`
+      : (fams.length > 1 ? `<label>Family<select name="fid">${fams.map(f => `<option value="${f.id}" ${f.id === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>` : `<input type="hidden" name="fid" value="${fid}">`)
+        + `<label style="margin-bottom:4px">Who? <span style="font-weight:500">(tick one or more; each answers on their own)</span></label>${boxes || '<p class="hint">No sitters are assigned to this family yet.</p>'}`}
+    <label>Day<input type="date" name="date" required value="${b?.date ?? dIn(Date.now())}"></label>
+    <div class="two"><label>Start<input type="time" name="start" required value="${b?.start ?? last.start ?? '18:00'}"></label><label>End<input type="time" name="end" required value="${b?.end ?? last.end ?? '22:00'}"></label></div>
+    <label>Note<input name="note" maxlength="200" autocomplete="off" placeholder="Optional, e.g. dinner at 6, bedtime 8:30" value="${esc(b?.note)}"></label>
+    <p class="hint">If End is earlier than Start, it ends after midnight.${b?.status === 'accepted' ? ' Changing a booked time asks the sitter again.' : ''}</p>
+    ${sheetActions({ save: b ? 'Send change' : 'Send request' })}`, {
+    async save(fd) {
+      if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
+      if (fd.date < dIn(Date.now()) && !confirm('That day has already passed. Send anyway?')) return false;
+      const note = (fd.note || '').trim().slice(0, 200), now = Date.now();
+      LS.setItem('lh.lastBook', JSON.stringify({ start: fd.start, end: fd.end }));
+      if (b) {
+        if (b.date === fd.date && b.start === fd.start && b.end === fd.end && (b.note || '') === note) return;
+        const path = `${B()}/bookings/${b.id}`;
+        await store.commit([{ op:'update', path, data: { date: fd.date, start: fd.start, end: fd.end, note, status: 'requested', reply: null, updatedAt: now,
+          log: bkStep(b, 'changed', { date: fd.date, start: fd.start, end: fd.end }) } }]);
+        notify('booking', path); toast('Change sent 📅'); return;
+      }
+      const f = fd.fid || fid, mids = (family(f)?.sitterIds || []).filter(mid => fd[`s_${f}_${mid}`]);
+      if (!mids.length) { alert('Tick the sitter (or sitters) you want to ask.'); return false; }
+      if (admin) LS.setItem('lh.bookFam', f);
+      const ops = mids.map(mid => ({ op:'set', path: `${B()}/bookings/${store.newId()}`, data: { familyId: f, memberId: mid, date: fd.date, start: fd.start, end: fd.end, note,
+        status: 'requested', reply: null, entryId: null, createdBy: st.user.uid, createdByName: myName(), createdAt: now, updatedAt: now,
+        log: [{ t: now, by: myName(), uid: st.user.uid, a: 'requested' }] } }));
+      await store.commit(ops); ops.forEach(o => notify('booking', o.path));
+      st.tab = 'schedule'; st.detail = null;
+      toast(mids.length > 1 ? `Asked ${mids.length} sitters 📅` : `Asked ${sitterName(mids[0])} 📅`);
+    }
+  }, 'booking');
+}
+
 /* ---------- practice mode ----------
    A new group starts in practice mode: admins can try everything, then clear the test data.
    "Go live" is permanent; after that the database refuses to erase anything. */
 function practiceCard() {
   const b = st.biz;
   if (b?.live) return `<div class="card"><div class="name">✅ Live</div><p class="sub" style="margin:4px 0 0">Since ${new Date(b.liveAt || Date.now()).toLocaleDateString()}. Hours, payments and Activity are permanent records.</p></div>`;
-  const n = st.entries.length + (st.deletedEntries || []).length, w = (st.allWeeks || []).length;
+  const n = st.entries.length + (st.deletedEntries || []).length, w = (st.allWeeks || []).length + (st.bookings || []).length;
   return `<div class="card" style="border:2px dashed var(--sun)"><div class="name">🧪 Practice mode</div>
     <p class="sub" style="margin:4px 0 10px">Try everything with test hours and payments. Before inviting everyone, clear the test data, then go live. People, families, pay rates and payment details are kept. Once you're live, nothing can be cleared.</p>
     <button class="btn soft block" data-act="clearTest" ${n + w ? "" : "disabled"} style="margin-bottom:2px">🧹 Clear test data</button>
-    <p class="hint center" style="margin:0 0 6px">${n + w ? `${n} hour entr${n === 1 ? "y" : "ies"} · ${w} payment record${w === 1 ? "" : "s"}` : "Nothing to clear"}</p>
+    <p class="hint center" style="margin:0 0 6px">${n + w ? `${n} hour entr${n === 1 ? "y" : "ies"} · ${w} payment & booking record${w === 1 ? "" : "s"}` : "Nothing to clear"}</p>
     <button class="btn primary block" data-act="goLive">🚀 Go live</button></div>`;
 }
 async function clearTest() {
   if (st.biz?.live || !isAdmin()) return;
-  if (!confirm("Clear all test data?\n\nThis erases every hour entry, payment, confirmation and the Activity list for the whole group.\n\nPeople, families, pay rates and payment details stay.\n\nThis can't be undone.")) return;
+  if (!confirm("Clear all test data?\n\nThis erases every hour entry, booking, payment, confirmation and the Activity list for the whole group.\n\nPeople, families, pay rates and payment details stay.\n\nThis can't be undone.")) return;
   const ops = [...st.entries, ...(st.deletedEntries || [])].map(e => ({ op:'delete', path:`${B()}/entries/${e.id}` }))
     .concat((st.allWeeks || []).map(w => ({ op:'delete', path:`${B()}/weeks/${w.id}` })))
+    .concat((st.bookings || []).map(b => ({ op:'delete', path:`${B()}/bookings/${b.id}` })))
     .concat(Object.values(st.payouts || {}).filter(p => p.history?.length).map(p => ({ op:'update', path:`${B()}/payouts/${p.id}`, data: { history: [] } })));
   try { for (let i = 0; i < ops.length; i += 400) await store.commit(ops.slice(i, i + 400)); toast('Test data cleared 🧹'); }
   catch (e) { alert("Couldn't clear everything: " + friendly(e) + '\n\n(If this says permission, the new database rules may not be published yet.)'); }
@@ -891,7 +1065,7 @@ function viewSettings() {   // admin
   <p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
-const VIEWS = { activity: viewActivity, watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
+const VIEWS = { schedule: viewSchedule, activity: viewActivity, watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
 let lastTabsSig = '';
 function render() {
   let html, title = 'Little Hours', tabs = [];
@@ -909,10 +1083,11 @@ function render() {
   }
   $('#title').textContent = title;
   $('#biz').textContent = p && st.biz ? st.biz.name : '';
-  const sig = tabs.map(t => t[0]).join() + '|' + st.tab;
+  const nB = p && st.biz ? needsMe().length : 0;
+  const sig = tabs.map(t => t[0]).join() + '|' + st.tab + '|' + nB;
   if (sig !== lastTabsSig) {
     lastTabsSig = sig;
-    $('#tabs').innerHTML = tabs.map(([k, l, i]) => `<button data-tab="${k}" ${k === st.tab ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICON[i]}</svg>${l}</button>`).join('');
+    $('#tabs').innerHTML = tabs.map(([k, l, i]) => `<button data-tab="${k}" ${k === st.tab ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICON[i]}</svg>${l}${k === 'schedule' && nB ? `<span class="dot">${nB}</span>` : ''}</button>`).join('');
   }
   const a = document.activeElement;   // don't wipe the settings form while someone is typing in it
   if (a?.form?.dataset.form === 'biz' && /INPUT|SELECT/.test(a.tagName)) return;
@@ -939,7 +1114,7 @@ sheetForm.addEventListener('submit', async e => {
 });
 const sheetActions = ({ del = '', save = 'Save' } = {}) => `<div class="actions"><button class="btn" value="cancel" formnovalidate>Cancel</button>${del ? `<button class="btn danger" value="delete" formnovalidate>${del}</button>` : ''}${save ? `<button class="btn primary" value="save">${save}</button>` : ''}</div>`;
 
-function entrySheet(id, mid, fid) {
+function entrySheet(id, mid, fid, pre) {   // pre: times from a booking ({ date, start, end, bid })
   const e = id ? st.entries.find(x => x.id === id) : null;
   const admin = isAdmin();
   mid = e?.memberId ?? mid ?? st.profile.memberId;
@@ -949,7 +1124,7 @@ function entrySheet(id, mid, fid) {
   if (!fid) return alert("You're not assigned to a family yet.");
   const now = Date.now(), inWk = now >= curWk && now < addDays(curWk, 7);
   const last = JSON.parse(LS.getItem('lh.lastTimes') || '{}');
-  const date = e?.date ?? dIn(inWk ? now : curWk);
+  const date = e?.date ?? pre?.date ?? dIn(inWk ? now : curWk);
   const fixedFam = !!e || admin || famIds.length === 1;
   sheetForm.dataset.rate = e ? e.rate : '';
   sheetForm.dataset.mid = mid;
@@ -957,8 +1132,8 @@ function entrySheet(id, mid, fid) {
     ${fixedFam ? `<input type="hidden" name="fid" value="${fid}"><p class="sub" style="margin:4px 0 0">🏡 ${esc(famName(fid))}</p>`
       : `<label>Family<select name="fid">${famIds.map(f => `<option value="${f}" ${f === fid ? 'selected' : ''}>${esc(famName(f))}</option>`).join('')}</select></label>`}
     <label>Day<input type="date" name="date" required value="${date}"></label>
-    <div class="two"><label>Start<input type="time" name="start" required value="${e?.start ?? last.start ?? '16:00'}"></label>
-    <label>End<input type="time" name="end" required value="${e?.end ?? last.end ?? '19:00'}"></label></div>
+    <div class="two"><label>Start<input type="time" name="start" required value="${e?.start ?? pre?.start ?? last.start ?? '16:00'}"></label>
+    <label>End<input type="time" name="end" required value="${e?.end ?? pre?.end ?? last.end ?? '19:00'}"></label></div>
     ${admin ? `<label>Pay per hour<input type="number" name="rate" required min="0" step="0.01" inputmode="decimal" value="${e?.rate ?? rateFor(mid, fid)}"></label>` : ''}
     <label>Note<input name="note" maxlength="200" placeholder="Optional, e.g. school pickup, dinner" value="${esc(e?.note)}"></label>
     <div class="preview" id="preview"></div>
@@ -976,8 +1151,10 @@ function entrySheet(id, mid, fid) {
         if (!keys.some(k => e[k] !== data[k])) return;
         data.history = [...data.history, { t: Date.now(), by: myName(), uid: st.user.uid, from: Object.fromEntries(keys.map(k => [k, e[k] ?? null])) }];
       }
-      const path = `${B()}/entries/${e?.id ?? store.newId()}`;
-      await store.commit([{ op:'set', path, data }]);
+      const path = `${B()}/entries/${e?.id ?? store.newId()}`, ops = [{ op:'set', path, data }];
+      const bk = !e && pre?.bid && (st.bookings || []).find(x => x.id === pre.bid);
+      if (bk) ops.push({ op:'update', path: `${B()}/bookings/${bk.id}`, data: { entryId: path.split('/').pop(), updatedAt: Date.now(), log: bkStep(bk, 'logged') } });
+      await store.commit(ops);
       if (!e) notify('hours', path);
       LS.setItem('lh.lastTimes', JSON.stringify({ start: fd.start, end: fd.end }));
       if (!admin) LS.setItem('lh.lastFam', fd.fid);
@@ -1376,6 +1553,8 @@ const ACT = {
   downloadRecords() { downloadRecords(); },
   setTheme(t) { setTheme(t); },
   clearTest() { clearTest(); },
+  newBooking(_, el) { requestSheet(null, { mid: el?.dataset.mid, fid: el?.dataset.fid }); },
+  openBooking(id) { bookingSheet(id); },
   pickMethod(v) { const i = sheetForm.elements.method; if (i) { i.value = v; i.setCustomValidity(''); } },
   goLive() { goLive(); },
   async resetFor(id) {
@@ -1462,6 +1641,7 @@ document.addEventListener('submit', async e => {
 sheetForm.addEventListener('input', e => {
   const k = sheetForm.dataset.kind, t = e.target;
   if (k === 'entry') updatePreview();
+  if (k === 'booking' && t.name === 'fid') sheetForm.querySelectorAll('[data-fam]').forEach(d => d.hidden = d.dataset.fam !== t.value);
   if (k === 'family' && t.name === 'add' && sheetForm.elements.addRate) sheetForm.elements.addRate.value = member(t.value)?.rate ?? '';
   if (k === 'member' && t.name === 'role') { sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value); sheetForm.querySelectorAll('[data-notfor]').forEach(d => d.hidden = d.dataset.notfor === t.value); }
   if (k === 'member' && t.name === 'fid') sheetForm.querySelector('[data-newfam]').hidden = t.value !== 'new';
@@ -1470,6 +1650,11 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- start ---------- */
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Tapping a notification while the app is already open: jump to the tab it's about.
+navigator.serviceWorker?.addEventListener('message', e => {
+  const t = e.data?.url && new URL(e.data.url, location.href).searchParams.get('tab');
+  if (t) { st.tab = t; st.detail = null; if (sheet.open) sheet.close(); render(); scrollTo(0, 0); }
+});
 const CFG = window.HOURTRACK_FIREBASE;
 try { store = CFG?.apiKey ? await firebaseStore(CFG) : localStore(); }
 catch (e) { $('#view').innerHTML = empty('📡', "Can't connect", 'Check your internet connection and reopen the app.'); throw e; }
