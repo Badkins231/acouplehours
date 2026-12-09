@@ -1,4 +1,4 @@
-﻿// Offline support: try the network first (so updates show up), fall back to the cached copy.
+// Offline support: try the network first (so updates show up), fall back to the cached copy.
 // Unread count for the number on the Home Screen icon. The app sets it back to 0 when it's opened.
 const BADGE_CACHE = 'lh-badge', badgeKey = () => new URL('__badge', self.registration.scope).href;
 async function bumpBadge() {
