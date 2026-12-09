@@ -975,7 +975,7 @@ function viewAccount() {   // parent + sitter + sitter's parent
   const m = myMember();
   let h = demoNote() + `<div class="card flex">${avatar(m?.name || '?', 52)}<div class="grow"><div class="name">${esc(m?.name || '')}</div><div class="sub">${esc(st.user.email)}</div>
     <div class="sub">${isSitter() ? esc(m?.kind || 'Babysitter') : ROLE[st.profile.role]} · ${esc(st.biz.name)}</div></div></div>`;
-  if (isSitter()) h += '<h3>My families</h3>' + (st.families.length ? '<div class="list">' + st.families.map(f => `<div class="row">${avatar(f.name, 34)}<div class="grow name">${esc(f.name)}</div><div class="right">${money(rateFor(m.id, f.id))}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>');
+  if (isSitter()) h += '<h3>My families</h3>' + (st.families.length ? '<div class="list">' + st.families.map(f => `<div class="row">${avatar(f.name, 34)}<div class="grow name">${esc(f.name)}</div><div class="right">${money(rateFor(st.profile.memberId, f.id))}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>');
   if (isWatcher()) h += `<p class="muted" style="margin:10px 6px">Parent of ${esc((st.profile.watchIds || []).map(sitterName).join(', ') || 'no one yet')}. You can see their hours and payments, but can't change anything.</p>`;
   if (isParent() && st.families[0]) { const f = st.families[0]; h += `<h3>${esc(f.name)} · sitters</h3>` + (Object.keys(f.sitters || {}).length ? '<div class="list">' + Object.entries(f.sitters).map(([, s]) => `<div class="row">${avatar(s.name, 34)}<div class="grow name">${esc(s.name)}</div><div class="right">${money(s.rate)}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>'); }
   if (isSitter() || isWatcher()) { const p = payout(st.profile.memberId);
@@ -1537,13 +1537,26 @@ function viewSettings() {   // admin
 }
 
 const VIEWS = { schedule: viewSchedule, activity: viewActivity, watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
-let lastTabsSig = '', loadSince = 0;
+let lastTabsSig = '', loadSince = 0, linkCheck = null;
+/* Signed in, but the group's person entry isn't linked to this login any more (the admin made a new invite code
+   or removed them while this phone kept the old link): ask the server, and if so forget the old link
+   so they get the "You're invited → Join now" screen instead of loading forever. */
+async function checkLink() {
+  const p = st.profile, uid = st.user?.uid;
+  if (!p || !uid || p.role === 'admin' || myMember()) { linkCheck = null; return; }
+  try { const m = await store.get(`${B()}/members/${p.memberId}`); if (m && m.uid === uid) return; }
+  catch (e) { if (e?.code !== 'permission-denied') { linkCheck = null; return; } }
+  if (st.profile !== p) { linkCheck = null; return; }
+  try { await store.commit([{ op:'delete', path:`users/${uid}` }]); } catch (e) { console.warn('unlink', e); }
+  linkCheck = null;
+}
 function render() {
   let html, title = 'Little Hours', tabs = [], nA = 0;
   const p = st.profile;
   const ready = p && st.biz && st.got.members && st.got.families;
   // Opened from a notification about one booking: show it once it has loaded.
   if (st.openBk && ready && !sheet.open) { const id = st.openBk; if ((st.bookings || []).some(x => x.id === id)) { st.openBk = null; setTimeout(() => bookingSheet(id)); } }
+  if (ready && p.role !== 'admin' && !myMember() && !linkCheck) linkCheck = setTimeout(checkLink, 5000);
   const loading = !store || p === undefined || (p && !ready);
   if (!loading) loadSince = 0; else if (!loadSince) { loadSince = Date.now(); setTimeout(render, 10000); }
   if (loading) html = '<p class="center muted" style="margin-top:40px">Loading…</p>'
