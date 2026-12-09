@@ -287,8 +287,8 @@ function localStore() {
 }
 
 /* ---------- app state ---------- */
-const st = { user: null, profile: undefined, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: new URLSearchParams(location.search).get('tab'), detail: null, bookings: [] };
-if (new URLSearchParams(location.search).has('tab')) { const u = new URL(location.href); u.searchParams.delete('tab'); history.replaceState(null, '', u.pathname + u.search); }
+const st = { user: null, profile: undefined, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: new URLSearchParams(location.search).get('tab'), openBk: new URLSearchParams(location.search).get('bk'), detail: null, bookings: [] };
+if (new URLSearchParams(location.search).has('tab')) { const u = new URL(location.href); u.searchParams.delete('tab'); u.searchParams.delete('bk'); history.replaceState(null, '', u.pathname + u.search); }
 let curWk = null;       // start (ms) of the week being viewed
 let store, bizUnsubs = [], userUnsub = null;
 const isAdmin = () => st.profile?.role === 'admin';
@@ -333,7 +333,7 @@ const onErr = e => { console.error(e); toast(friendly(e)); };
 function startSession(u) {
   userUnsub?.(); userUnsub = null; bizUnsubs.forEach(f => f()); bizUnsubs = [];
   st.emailInv = undefined;
-  Object.assign(st, { user: u, profile: u ? undefined : null, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: null, detail: null });
+  Object.assign(st, { user: u, profile: u ? undefined : null, biz: null, members: [], families: [], entries: [], weeks: [], got: {}, tab: u && !st.user ? st.tab : null, detail: null });   // keep the tab a notification opened the app on
   if (u) userUnsub = store.watchDoc(`users/${u.uid}`, p => {
     const changed = JSON.stringify(p) !== JSON.stringify(st.profile);
     if (changed) retries = 0;
@@ -1003,6 +1003,7 @@ function bookingSheet(id) {
   if (fam && o && famOK && groupOf(b).some(x => ['requested', 'countered', 'accepted'].includes(x.status))) acts += btn('change', '✏️ Change day or time (for everyone asked)', 'soft')
     + (now === 'accepted' ? btn('cancelBk', `Cancel ${esc(sitterName(b.memberId).split(' ')[0])}'s booking (opens the spot again)`) : '') + btn('cancelAll', 'Cancel the whole request');
   else if (fam && ['requested', 'countered', 'accepted'].includes(now) && famOK) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', now === 'accepted' ? 'Cancel booking' : 'Cancel request');
+  if (fam && ['declined', 'cancelled', 'countered'].includes(now) && b.date >= dIn(Date.now())) acts += btn('askOther', '📅 Ask someone else', now === 'countered' ? '' : 'primary');
   const grp = o ? `<div class="sub" style="margin-top:6px">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}${fam ? ` · ${(o.filled || []).length} of ${o.need} filled` : ''}</div>`
     + (now === 'filled' ? `<div class="name" style="margin-top:8px">${mine ? 'Someone else said yes first, so this one is taken. Thanks anyway! 💜' : 'The spot was filled by someone else.'}</div>` : '') : '';
   openSheet(`<h2>${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} 📅</h2>
@@ -1024,7 +1025,8 @@ function bookingSheet(id) {
     cancelAll: () => () => replySheet(b, 'cancelled', true),
     log: () => () => entrySheet(null, b.memberId, b.familyId, { date: b.date, start: b.start, end: b.end, bid: b.id }),
     ok: () => bkUpdate(b, { status: 'accepted', date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'accepted', { date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'Booked! 🎉'),
-    change: () => () => requestSheet(b)
+    change: () => () => requestSheet(b),
+    askOther: () => () => requestSheet(null, { fid: b.familyId, date: b.date, start: b.start, end: b.end, note: b.note, other: b.memberId })
   }, 'bookingView');
 }
 async function bkUpdate(b, data, a, extra, msg) {
@@ -1112,14 +1114,14 @@ function requestSheet(b, pre = {}) {
   if (!fid) return alert(admin ? 'Add a family first.' : 'Your admin still needs to set up your family.');
   let last = {}; try { last = JSON.parse(LS.getItem('lh.lastBook') || '{}'); } catch {}
   const boxes = fams.flatMap(f => (f.sitterIds || []).map(mid => `<label class="check" data-fam="${f.id}" style="margin-top:6px" ${f.id === fid ? '' : 'hidden'}><input type="checkbox" name="s_${f.id}_${mid}" ${mid === pre.mid && f.id === fid ? 'checked' : ''}> ${esc(sitterName(mid))}</label>`)).join('');
-  openSheet(`<h2>${b ? 'Change the request' : 'Ask a sitter'} 📅</h2>
+  openSheet(`<h2>${b ? 'Change the request' : pre.other ? 'Ask someone else' : 'Ask a sitter'} 📅</h2>${pre.other ? `<p class="sub" style="margin:0">Same day, time and note as your request to ${esc(sitterName(pre.other).split(' ')[0])}. Just pick who to ask.</p>` : ''}
     ${b ? `<p class="sub" style="margin:0">${b.offerId ? `Everyone asked: ${esc(groupOf(b).filter(x => x.status !== 'cancelled').map(x => sitterName(x.memberId).split(' ')[0]).join(', '))}` : esc(sitterName(b.memberId))} · ${esc(famName(b.familyId))}</p>`
       : (fams.length > 1 ? `<label>Family<select name="fid">${fams.map(f => `<option value="${f.id}" ${f.id === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>` : `<input type="hidden" name="fid" value="${fid}">`)
         + `<div class="flex" style="margin:12px 0 4px"><b class="grow">Who?</b>${boxes ? '<button type="button" class="link" data-act="tickAll">Ask everyone</button>' : ''}</div>${boxes || '<p class="hint">No sitters are assigned to this family yet.</p>'}
         <div data-need hidden><label>How many sitters do you need?<select name="need"></select></label><p class="hint" style="margin-top:4px">Everyone ticked gets the request. Once enough say yes, it's filled and the rest are told they're not needed.</p></div>`}
-    <label>Day<input type="date" name="date" required value="${b?.date ?? dIn(Date.now())}"></label>
-    <div class="two"><label>Start<input type="time" name="start" required value="${b?.start ?? last.start ?? '18:00'}"></label><label>End<input type="time" name="end" required value="${b?.end ?? last.end ?? '22:00'}"></label></div>
-    <label>Note<input name="note" maxlength="200" autocomplete="off" placeholder="Optional, e.g. dinner at 6, bedtime 8:30" value="${esc(b?.note)}"></label>
+    <label>Day<input type="date" name="date" required value="${b?.date ?? pre.date ?? dIn(Date.now())}"></label>
+    <div class="two"><label>Start<input type="time" name="start" required value="${b?.start ?? pre.start ?? last.start ?? '18:00'}"></label><label>End<input type="time" name="end" required value="${b?.end ?? pre.end ?? last.end ?? '22:00'}"></label></div>
+    <label>Note<input name="note" maxlength="200" autocomplete="off" placeholder="Optional, e.g. dinner at 6, bedtime 8:30" value="${esc(b?.note ?? pre.note)}"></label>
     <p class="hint">If End is earlier than Start, it ends after midnight.${b?.offerId ? ' Changing it asks everyone again, and any spots already filled open back up.' : b?.status === 'accepted' ? ' Changing a booked time asks the sitter again.' : ''}</p>
     ${sheetActions({ save: b ? 'Send change' : 'Send request' })}`, {
     async save(fd) {
@@ -1206,6 +1208,8 @@ function render() {
   let html, title = 'Little Hours', tabs = [], nA = 0;
   const p = st.profile;
   const ready = p && st.biz && st.got.members && st.got.families;
+  // Opened from a notification about one booking: show it once it has loaded.
+  if (st.openBk && ready && !sheet.open) { const id = st.openBk; if ((st.bookings || []).some(x => x.id === id)) { st.openBk = null; setTimeout(() => bookingSheet(id)); } }
   if (!store || p === undefined || (p && !ready)) html = '<p class="center muted" style="margin-top:40px">Loading…</p>';
   else if (!st.user) html = viewAuth();
   else if (!p) { title = 'Welcome! 👋'; html = viewSetup(); }
@@ -1795,8 +1799,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 // Tapping a notification while the app is already open: jump to the tab it's about.
 navigator.serviceWorker?.addEventListener('message', e => {
-  const t = e.data?.url && new URL(e.data.url, location.href).searchParams.get('tab');
-  if (t) { st.tab = t; st.detail = null; if (sheet.open) sheet.close(); render(); scrollTo(0, 0); }
+  const t = e.data?.url && new URL(e.data.url, location.href).searchParams.get('tab'), bk = e.data?.url && new URL(e.data.url, location.href).searchParams.get('bk');
+  if (t) { st.tab = t; st.detail = null; if (sheet.open) sheet.close(); st.openBk = bk || null; render(); scrollTo(0, 0); }
 });
 const CFG = window.HOURTRACK_FIREBASE;
 try { store = CFG?.apiKey ? await firebaseStore(CFG) : localStore(); }

@@ -305,7 +305,8 @@ async function bookingChanged(env, uid, me, B, path) {
   const watchers = members.filter(m => m.role === 'watcher' && (m.watchIds || []).includes(b.memberId));
   const family = [...parents, ...admins], you = [sitter].filter(Boolean);
   const when = `${fmtDay(b.date)} · ${fmtT(b.start)}–${fmtT(b.end)}`, note = step.note ? ` · "${step.note}"` : '';
-  const m = (title, text) => ({ title, body: text, url: APP_URL + '?tab=schedule' });
+  const bkId = path.split('/').pop();   // tapping the notification opens this booking
+  const m = (title, text, open = true) => ({ title, body: text, url: APP_URL + '?tab=schedule' + (open ? '&bk=' + encodeURIComponent(bkId) : '') });
   let jobs;
   // Open request (sent to several sitters, first to say yes gets it)
   const offer = b.offerId ? await fsGet(env, `${B}/offers/${b.offerId}`) : null;
@@ -331,10 +332,10 @@ async function bookingChanged(env, uid, me, B, path) {
     ? [[[...family, ...watchers], m(`${sName} cancelled 🚫`, `${fName} · ${when}${note}`)]]
     : [[you, m(`${fName} cancelled 🚫`, `${when}${note}`)], [[...watchers, ...admins], m(`${fName} cancelled ${sName}'s booking 🚫`, when)]];
   else return [400, { error: 'unknown step' }];
-  if (offer && step.a === 'accepted' && full) jobs.push([await others(), m(`${fName}'s request is filled 👍`, `${when} · someone else said yes first. Thanks anyway!`)]);
+  if (offer && step.a === 'accepted' && full) jobs.push([await others(), m(`${fName}'s request is filled 👍`, `${when} · someone else said yes first. Thanks anyway!`, false)]);
   const wasBooked = [...(b.log || []).slice(0, -1)].reverse().find(l => ['requested', 'changed', 'accepted', 'declined', 'cancelled'].includes(l.a))?.a === 'accepted';
   if (offer && step.a === 'cancelled' && wasBooked && !full)   // a booked sitter dropped out: tell the others the spot is open again
-    jobs.push([await others(), m(`${fName} still needs a sitter 📅`, `${when} · a spot opened up. Tap to answer.`)]);
+    jobs.push([await others(), m(`${fName} still needs a sitter 📅`, `${when} · a spot opened up. Tap to answer.`, false)]);
   const done = new Set([uid]), work = [];
   for (const [people, msg] of jobs) for (const p of people) if (p.uid && !p.notifyOff && !done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, msg)); }
   const counts = await Promise.all(work);
