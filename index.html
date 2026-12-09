@@ -1273,9 +1273,9 @@ function render() {
     html = (st.tab === tabs[0][0] ? pushNudge() : '') + VIEWS[st.tab]();
   }
   $('#title').textContent = title;
-  // Under the title: "Hi Pat 👋 · group" on the first tab, so everyone sees whose account this is.
+  // Under the title: "Hi Pat" on the first tab, so everyone sees whose account this is; the group name on other tabs.
   const first = (myMember()?.name || '').trim().split(/\s+/)[0];
-  $('#biz').textContent = p && st.biz ? (first && st.tab === tabs[0]?.[0] ? `Hi ${first} 👋 · ` : '') + st.biz.name : '';
+  $('#biz').textContent = p && st.biz ? (first && st.tab === tabs[0]?.[0] ? `Hi ${first}` : st.biz.name) : '';
   const nB = p && st.biz ? needsMe().length : 0;
   const sig = tabs.map(t => t[0]).join() + '|' + st.tab + '|' + nB + '|' + nA;
   if (sig !== lastTabsSig) {
