@@ -362,8 +362,11 @@ const bkErr = e => console.warn('bookings', e?.code || e);
 function subscribeBiz() {
   bizUnsubs.forEach(f => f()); bizUnsubs = [];
   // Right after joining, the server can briefly refuse reads; retry a few times instead of getting stuck.
+  // Several lists can fail at once; count that as one retry, not one per list.
+  let retrying = false;
   const onErr = e => {
-    if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
+    if (retrying) return;
+    if (e?.code === 'permission-denied' && st.profile && retries < 5) { retrying = true; retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
   Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, coverSrc: {}, got: {}, detail: null, actFam: null, actMid: null, actType: null });
@@ -1534,14 +1537,18 @@ function viewSettings() {   // admin
 }
 
 const VIEWS = { schedule: viewSchedule, activity: viewActivity, watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
-let lastTabsSig = '';
+let lastTabsSig = '', loadSince = 0;
 function render() {
   let html, title = 'Little Hours', tabs = [], nA = 0;
   const p = st.profile;
   const ready = p && st.biz && st.got.members && st.got.families;
   // Opened from a notification about one booking: show it once it has loaded.
   if (st.openBk && ready && !sheet.open) { const id = st.openBk; if ((st.bookings || []).some(x => x.id === id)) { st.openBk = null; setTimeout(() => bookingSheet(id)); } }
-  if (!store || p === undefined || (p && !ready)) html = '<p class="center muted" style="margin-top:40px">Loading…</p>';
+  const loading = !store || p === undefined || (p && !ready);
+  if (!loading) loadSince = 0; else if (!loadSince) { loadSince = Date.now(); setTimeout(render, 10000); }
+  if (loading) html = '<p class="center muted" style="margin-top:40px">Loading…</p>'
+    // Stuck? After 10 seconds offer a way out instead of spinning forever.
+    + (st.user && Date.now() - loadSince >= 9900 ? `<div class="center"><p class="muted">Taking too long?</p><button class="btn soft" data-act="reloadApp">Try again</button> <button class="btn soft" data-act="signOut">Sign out</button></div>` : '');
   else if (!st.user) html = viewAuth();
   else if (!p) { title = 'Welcome! 👋'; html = viewSetup(); }
   else {
@@ -1921,7 +1928,7 @@ function memberSheet(id, role, presetFid) {
         { op:'update', path:`${B()}/members/${m.id}`, data: { invite: code, uid: null, active: true, joinedEmail: null, email: m.email || m.joinedEmail || null } }];
       if (m.invite) ops.push({ op:'delete', path:`invites/${m.invite}` });
       if (m.uid) ops.push({ op:'delete', path:`users/${m.uid}` });
-      await store.commit(ops);
+      await commitSkipGoneUser(ops);
       return () => inviteSheet({ id: m.id, name: m.name, role: m.role, kind: m.kind, email: m.email || m.joinedEmail || null, invite: code });
     },
     async delete() {
@@ -1930,9 +1937,19 @@ function memberSheet(id, role, presetFid) {
       if (m.uid) ops.push({ op:'delete', path:`users/${m.uid}` });
       if (m.invite && !m.uid) ops.push({ op:'delete', path:`invites/${m.invite}` });
       if (m.email && !m.uid) ops.push({ op:'delete', path:`invitesByEmail/${m.email}` });
-      await store.commit(ops); toast(`${m.name} removed`);
+      await commitSkipGoneUser(ops); toast(`${m.name} removed`);
     }
   }, 'member');
+}
+// Unlinking someone also deletes their users/{uid} sign-in link. If that's already gone
+// (e.g. they were removed before), the database refuses the whole save, so try again without it.
+async function commitSkipGoneUser(ops) {
+  try { await store.commit(ops); }
+  catch (e) {
+    const rest = ops.filter(o => !(o.op === 'delete' && o.path.startsWith('users/')));
+    if (e?.code !== 'permission-denied' || rest.length === ops.length) throw e;
+    await store.commit(rest);
+  }
 }
 // One invite = invites/{code}; with an email it also gets invitesByEmail/{email} so signing up with that email finds it.
 function inviteOps(p, code, oldEmail) {
@@ -2140,6 +2157,7 @@ const ACT = {
     catch (e) { msg.textContent = friendly(e); }
   },
   async signOut() { if (confirm('Sign out?')) await store.signOut(); },
+  reloadApp() { location.reload(); },
   resetDemo() { if (confirm('Erase all demo accounts and data on this device?')) store.reset(); }
 };
 document.addEventListener('click', e => {
