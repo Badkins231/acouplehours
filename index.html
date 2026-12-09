@@ -745,7 +745,7 @@ function viewOverview() {   // admin + parent
       <div class="grow"><div class="name">${esc(sitterName(p.mid))}${isAdmin() ? ` · ${esc(famName(p.fid))}` : ''}</div><div class="sub">Week of ${fmtDate(parseDT(p.key), { month:'short', day:'numeric' })} · ${fmtH(s.hours)}</div></div>
       <div class="right">${money(s.amount)}</div></button>`;
   }).join('') + '</div>';
-  return h;
+  return h + totalsCard();
 }
 
 function viewDetail() {
@@ -802,12 +802,41 @@ function viewHours() {   // sitter
   return h;
 }
 
+/* ---------- Totals: hours and pay added up for this month, this year or all time ----------
+   Admins always see them. Everyone else only when an admin switched "Show totals" on for them in People. */
+const TOT_PERIODS = [['month', 'This month'], ['year', 'This year'], ['all', 'All time']];
+const totPeriod = () => { const p = st.totPeriod || LS.getItem('lh.totPeriod'); return TOT_PERIODS.some(x => x[0] === p) ? p : 'month'; };
+const canSeeTotals = () => isAdmin() || !!myMember()?.showTotals;
+function totalsCard() {
+  if (!canSeeTotals()) return '';
+  const per = totPeriod(), today = dIn(Date.now()), pre = per === 'month' ? today.slice(0, 7) : per === 'year' ? today.slice(0, 4) : '';
+  const es = st.entries.filter(e => !e.deleted && e.date?.startsWith(pre) && (!isWatcher() || (st.profile.watchIds || []).includes(e.memberId)));
+  const tot = list => ({ h: sum(list, entryHours), a: round2(sum(list, entryAmt)) });
+  const line = (label, t, strong = false, avatarName = '') => `<div class="row">${avatarName ? avatar(avatarName, 30) : ''}<div class="grow ${strong ? 'name' : ''}">${esc(label)}</div><div class="right${strong ? ' name' : ''}">${fmtH(t.h)} · ${money(t.a)}</div></div>`;
+  const by = (list, key) => { const m = {}; for (const e of list) (m[e[key]] ||= []).push(e); return Object.entries(m); };
+  let body = '';
+  if (!es.length) body = `<p class="muted" style="margin:8px 4px 0">No hours ${per === 'month' ? 'this month' : per === 'year' ? 'this year' : 'yet'}.</p>`;
+  else if (isAdmin()) {   // by family, each sitter inside it; then each sitter across all families
+    for (const [fid, fe] of by(es, 'familyId').sort((a, b) => famName(a[0]).localeCompare(famName(b[0]))))
+      body += `<div class="list" style="margin-top:10px">${line('🏡 ' + famName(fid), tot(fe), true)}${by(fe, 'memberId').sort((a, b) => sitterName(a[0]).localeCompare(sitterName(b[0]))).map(([mid, me]) => line(sitterName(mid), tot(me), false, sitterName(mid))).join('')}</div>`;
+    const sitters = by(es, 'memberId');
+    if (sitters.some(([, me]) => new Set(me.map(e => e.familyId)).size > 1))   // only useful when someone sits for 2+ families
+      body += `<p class="sub" style="margin:14px 4px 4px;font-weight:800">Each sitter, all families</p><div class="list">${sitters.sort((a, b) => sitterName(a[0]).localeCompare(sitterName(b[0]))).map(([mid, me]) => line(sitterName(mid), tot(me), false, sitterName(mid))).join('')}</div>`;
+    body += `<div class="list" style="margin-top:10px">${line('Everyone', tot(es), true)}</div>`;
+  } else if (isParent()) {   // each sitter for this family
+    body = `<div class="list" style="margin-top:10px">${by(es, 'memberId').sort((a, b) => sitterName(a[0]).localeCompare(sitterName(b[0]))).map(([mid, me]) => line(sitterName(mid), tot(me), false, sitterName(mid))).join('')}${line('Total', tot(es), true)}</div>`;
+  } else {   // sitter: each family · sitter's parent: each of their sitters, by family
+    for (const [mid, me] of isWatcher() ? by(es, 'memberId') : [[st.profile.memberId, es]])
+      body += `<div class="list" style="margin-top:10px">${isWatcher() ? line(sitterName(mid), tot(me), true, sitterName(mid)) : ''}${by(me, 'familyId').sort((a, b) => famName(a[0]).localeCompare(famName(b[0]))).map(([fid, fe]) => line('🏡 ' + famName(fid), tot(fe))).join('')}${isWatcher() ? '' : line('Total', tot(me), true)}</div>`;
+  }
+  return `<div class="card"><div class="name">📊 Totals</div><div class="seg" style="margin-top:10px">${TOT_PERIODS.map(([k, l]) => `<button data-act="totPeriod" data-id="${k}" ${per === k ? 'aria-current="true"' : ''}>${l}</button>`).join('')}</div>${body}</div>`;
+}
 function viewHistory() {   // sitter
   const me = myMember(); if (!me) return '';
   return `<div class="card hero"><div class="sub">Total earned</div><div class="big">${money(round2(sum(st.entries, entryAmt)))}</div>
     <div class="stats"><div><b>${money(sum(st.weeks.filter(w => w.status === 'accepted'), w => w.amount))}</b><small>Paid & confirmed</small></div>
     <div><b>${money(sum(st.weeks.filter(w => w.status === 'paid'), w => w.amount))}</b><small>Waiting for your OK</small></div></div></div>
-    <h3>Weeks · tap to open</h3>` + historyRows(pairsOf(() => true));
+    ${totalsCard()}<h3>Weeks · tap to open</h3>` + historyRows(pairsOf(() => true));
 }
 
 function viewWatch() {   // sitter's parent: read-only
@@ -824,7 +853,7 @@ function viewWatch() {   // sitter's parent: read-only
     }
   }
   if (!ids.length) h += empty('👀', 'No sitters linked yet', 'Ask your admin to link you to your sitter.');
-  return h + '<h3>Past weeks</h3>' + historyRows(pairsOf(x => ids.includes(x.memberId) && x.weekKey !== key));
+  return h + totalsCard() + '<h3>Past weeks</h3>' + historyRows(pairsOf(x => ids.includes(x.memberId) && x.weekKey !== key));
 }
 
 // ---------- Activity: a timeline built from hours and each week's payment log ----------
@@ -1210,6 +1239,9 @@ function viewSettings() {   // admin
     <p class="formmsg" role="alert"></p>
     <button class="btn primary block">Save</button></form>
   ${practiceCard()}
+  <div class="card"><div class="name">📊 Totals</div><p class="sub" style="margin:4px 0 10px">You always see everyone's hours and pay added up (this month, this year, all time) on Overview. Sitters, parents and sitter's parents only see their own totals if you switch them on, one person at a time in People, or everyone here.
+    ${(() => { const ms = st.members.filter(m => m.role !== 'admin' && m.active); const n = ms.filter(m => m.showTotals).length; return `<br><b>${n} of ${ms.length}</b> ${ms.length === 1 ? 'person sees' : 'people see'} totals.`; })()}</p>
+    <div class="btnrow" style="margin:0"><button class="btn soft small" data-act="totalsAll" data-id="on" style="margin:0">Turn on for everyone</button><button class="btn small" data-act="totalsAll" data-id="off" style="margin:0">Turn off for everyone</button></div></div>
   ${pushCard()}
   ${themeCard()}
   ${recordsCard()}
@@ -1530,6 +1562,9 @@ function memberSheet(id, role, presetFid) {
       <label>Their pay goes to<select name="payTo"><option value="">Themselves</option>${st.members.filter(x => x.active && x.id !== m?.id && x.role !== 'payer').sort(byName).map(x => `<option value="${x.id}" ${m && payout(m.id).payTo === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <p class="hint">For younger sitters without their own account, send their pay to a parent or older sibling. Parents can then pay everyone in one payment, and that person confirms it.</p>
     </div>
+    <div data-notfor="admin" ${role === 'admin' ? 'hidden' : ''}><h3 style="margin-left:0">📊 Totals</h3>
+      <label class="check"><input type="checkbox" name="showTotals" ${m?.showTotals ? 'checked' : ''}> Show totals (hours and pay for this month, this year, all time)</label>
+      <p class="hint" style="margin-top:4px">Sitters see their own, per family. Parents see each of their family's sitters. Sitter's parents see their sitter's.</p></div>
     <h3 style="margin-left:0">🔔 Notifications</h3>
     <label class="check"><input type="checkbox" name="notify" ${m?.notifyOff ? '' : 'checked'}> Send notifications to this person</label>
     ${fams.length ? `<label style="margin:10px 0 4px">Get updates for these families</label>` + fams.map(f => `<label class="check" style="margin-top:6px"><input type="checkbox" name="follow_${f.id}" ${(m?.follow || []).includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') : ''}
@@ -1562,7 +1597,7 @@ function memberSheet(id, role, presetFid) {
       const watchIds = r === 'watcher' ? allSitters.filter(s => fd['watch_' + s.id]).map(s => s.id) : null;
       if (r === 'watcher' && !watchIds.length) { alert('Tick the sitter (or sitters) they are the parent of.'); return false; }
       const follow = fams.filter(f => fd['follow_' + f.id]).map(f => f.id), notifyOff = !fd.notify;
-      const remind = r === 'sitter' ? REMIND.map(([k]) => k).filter(k => fd['remind_' + k]) : [];
+      const remind = r === 'sitter' ? REMIND.map(([k]) => k).filter(k => fd['remind_' + k]) : [], showTotals = r !== 'admin' && !!fd.showTotals;
       const pOp = r === 'payer' ? null : payoutOp(mid, name, { venmo: fd.venmo, cashapp: fd.cashapp, zelle: fd.zelle, payTo: fd.payTo || null });
       if (pOp) ops.push(pOp);
       const afterSave = () => { if (pOp?.changed) notify('payout', pOp.path); };
@@ -1582,13 +1617,13 @@ function memberSheet(id, role, presetFid) {
         if (res?.error) { alert(res.error); return false; }
       }
       if (m) {
-        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds, follow, notifyOff, remind } });
+        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds, follow, notifyOff, remind, showTotals } });
         if (m.uid && (r !== m.role || fid !== (m.familyId ?? null) || JSON.stringify(watchIds) !== JSON.stringify(m.watchIds ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid, watchIds } });
         if (!m.uid && m.invite) ops.push(...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, m.invite, m.email));
         await store.commit(ops); afterSave(); toast('Saved'); return;
       }
       const code = inviteCode();
-      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, follow, notifyOff, remind, createdAt: Date.now() } },
+      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, follow, notifyOff, remind, showTotals, createdAt: Date.now() } },
                ...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, code));
       await store.commit(ops); afterSave();
       return () => inviteSheet({ id: mid, name, role: r, kind, email, invite: code });
@@ -1720,6 +1755,14 @@ const ACT = {
   newBooking(_, el) { requestSheet(null, { mid: el?.dataset.mid, fid: el?.dataset.fid }); },
   openBooking(id) { bookingSheet(id); },
   toggleRemind(k) { toggleRemind(k); },
+  totPeriod(k) { st.totPeriod = k; LS.setItem('lh.totPeriod', k); render(); },
+  async totalsAll(on) {
+    const ms = st.members.filter(m => m.role !== 'admin' && m.active && !!m.showTotals !== (on === 'on'));
+    if (!ms.length) return toast(on === 'on' ? 'Everyone already sees totals' : 'Nobody sees totals now');
+    if (!confirm(`${on === 'on' ? 'Show' : 'Hide'} totals for ${ms.length} ${ms.length === 1 ? 'person' : 'people'}?`)) return;
+    try { await store.commit(ms.map(m => ({ op:'update', path:`${B()}/members/${m.id}`, data: { showTotals: on === 'on' } }))); toast(on === 'on' ? 'Totals on for everyone 📊' : 'Totals off for everyone'); }
+    catch (e) { alert(friendly(e)); }
+  },
   openOffer(id) { const b = (st.bookings || []).filter(x => x.offerId === id).sort((a, c) => (a.status === 'cancelled') - (c.status === 'cancelled'))[0]; if (b) offerSheet(b); },
   tickAll() { const fid = sheetForm.elements.fid?.value; sheetForm.querySelectorAll(`[data-fam="${fid}"] input`).forEach(i => i.checked = true); syncNeed(); },
   pickMethod(v) { const i = sheetForm.elements.method; if (i) { i.value = v; i.setCustomValidity(''); } },
