@@ -988,6 +988,7 @@ function viewSchedule() {
 function bookingSheet(id) {
   const b = (st.bookings || []).find(x => x.id === id); if (!b) return;
   const now = bkS(b), s = BK[now] || BK.requested, mine = sitterSide(b), fam = familySide(b), future = !bkStarted(b), o = offerOf(b);
+  const pending = x => ['requested', 'countered'].includes(x.status), famOK = future || groupOf(b).some(pending);   // families can always take back a request nobody has said yes to
   const clash = mine ? (st.bookings || []).filter(x => x.id !== b.id && x.status === 'accepted' && x.memberId === b.memberId && bkOverlap(x, b)) : [];
   const btn = (v, label, cls = '') => `<button class="btn ${cls} block" value="${v}" formnovalidate>${label}</button>`;
   const lastNote = [...(b.log || [])].reverse().find(l => ['declined', 'cancelled'].includes(l.a))?.note;
@@ -996,9 +997,9 @@ function bookingSheet(id) {
   if (mine && now === 'accepted' && future) acts += btn('but', '💬 Suggest a change (day, times or a note)', 'soft') + btn('drop', "Can't make it anymore");
   if (mine && now === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
   if (fam && now === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkReplyWhen(b, b.reply)} works`, 'primary');
-  if (fam && o && future && groupOf(b).some(x => ['requested', 'countered', 'accepted'].includes(x.status))) acts += btn('change', '✏️ Change day or time (for everyone asked)', 'soft')
+  if (fam && o && famOK && groupOf(b).some(x => ['requested', 'countered', 'accepted'].includes(x.status))) acts += btn('change', '✏️ Change day or time (for everyone asked)', 'soft')
     + (now === 'accepted' ? btn('cancelBk', `Cancel ${esc(sitterName(b.memberId).split(' ')[0])}'s booking (opens the spot again)`) : '') + btn('cancelAll', 'Cancel the whole request');
-  else if (fam && ['requested', 'countered', 'accepted'].includes(now) && future) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', now === 'accepted' ? 'Cancel booking' : 'Cancel request');
+  else if (fam && ['requested', 'countered', 'accepted'].includes(now) && famOK) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', now === 'accepted' ? 'Cancel booking' : 'Cancel request');
   const grp = o ? `<div class="sub" style="margin-top:6px">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}${fam ? ` · ${(o.filled || []).length} of ${o.need} filled` : ''}</div>`
     + (now === 'filled' ? `<div class="name" style="margin-top:8px">${mine ? 'Someone else said yes first, so this one is taken. Thanks anyway! 💜' : 'The spot was filled by someone else.'}</div>` : '') : '';
   openSheet(`<h2>${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} 📅</h2>
@@ -1041,7 +1042,7 @@ async function bkUpdate(b, data, a, extra, msg) {
 // Family: everyone an open request went to, and where each one stands.
 function offerSheet(b) {
   const o = offerOf(b); if (!o) return bookingSheet(b.id);
-  const bs = groupOf(b), future = !bkStarted(b), f = (o.filled || []).length, h = {};
+  const bs = groupOf(b), future = !bkStarted(b) || bs.some(x => ['requested', 'countered'].includes(x.status)), f = (o.filled || []).length, h = {};
   const rows = bs.map(x => { h['bk_' + x.id] = () => () => bookingSheet(x.id); const s = BK[bkS(x)] || BK.requested;
     return `<button class="row" value="bk_${x.id}" formnovalidate style="width:100%">${avatar(sitterName(x.memberId), 32)}<div class="grow"><div class="name">${esc(sitterName(x.memberId))}</div>${x.status === 'countered' && x.reply ? `<div class="sub">Can do ${esc(bkReplyWhen(x, x.reply))}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`; }).join('');
   openSheet(`<h2>Open request 👥</h2><p class="sub" style="margin:0">${esc(famName(b.familyId))} · ${o.need === 1 ? 'first to say yes gets it' : `need ${o.need}`} · ${f} of ${o.need} filled</p>
@@ -1108,6 +1109,7 @@ function requestSheet(b, pre = {}) {
     async save(fd) {
       if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
       if (fd.date < dIn(Date.now()) && !confirm('That day has already passed. Send anyway?')) return false;
+      else if (fd.date === dIn(Date.now()) && Date.now() >= parseDT(fd.date, fd.start) && !confirm('That start time has already passed today. Send anyway?\n\n(Tap Cancel to pick another day.)')) return false;
       const note = (fd.note || '').trim().slice(0, 200), now = Date.now();
       LS.setItem('lh.lastBook', JSON.stringify({ start: fd.start, end: fd.end }));
       if (b) {
