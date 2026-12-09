@@ -307,10 +307,20 @@ async function bookingChanged(env, uid, me, B, path) {
   const when = `${fmtDay(b.date)} · ${fmtT(b.start)}–${fmtT(b.end)}`, note = step.note ? ` · "${step.note}"` : '';
   const m = (title, text) => ({ title, body: text, url: APP_URL + '?tab=schedule' });
   let jobs;
+  // Open request (sent to several sitters, first to say yes gets it)
+  const offer = b.offerId ? await fsGet(env, `${B}/offers/${b.offerId}`) : null;
+  const filled = offer?.filled || [], full = !!offer && filled.length >= offer.need;
+  const spots = offer ? (offer.need === 1 ? ' · first to say yes gets it' : ` · they need ${offer.need}, first to say yes get it`) : '';
+  const others = async () => {   // the other sitters still waiting on this open request
+    if (!offer) return [];
+    const bs = await Promise.all((offer.sitterIds || []).filter(id => id !== b.memberId && !filled.includes(id)).map(id => fsGet(env, `${B}/bookings/${b.offerId}_${id}`)));
+    return bs.filter(x => x && ['requested', 'countered'].includes(x.status)).map(x => members.find(mm => mm.id === x.memberId)).filter(Boolean);
+  };
+  const tally = offer ? ` (${filled.length} of ${offer.need} filled)` : '';
   if (step.a === 'requested' || step.a === 'changed')
-    jobs = [[you, m(step.a === 'changed' ? `${fName} changed their request 📅` : `${fName} asked you to sit 📅`, `${when}${b.note ? ' · ' + b.note : ''}. Tap to answer.`)],
+    jobs = [[you, m(step.a === 'changed' ? `${fName} changed their request 📅` : `${fName} asked you to sit 📅`, `${when}${b.note ? ' · ' + b.note : ''}${step.a === 'requested' ? spots : ''}. Tap to answer.`)],
             [[...watchers, ...admins], m(`${fName} asked ${sName} to sit 📅`, when)]];
-  else if (step.a === 'accepted' && bySitter) jobs = [[[...family, ...watchers], m(`${sName} said yes ✅`, `${fName} · ${when}${note}`)]];
+  else if (step.a === 'accepted' && bySitter) jobs = [[[...family, ...watchers], m(`${sName} said yes ✅`, `${fName} · ${when}${note}${tally}`)]];
   else if (step.a === 'accepted') jobs = [[you, m(`${fName} OK'd your time ✅`, `You're booked: ${when}`)], [[...watchers, ...admins], m(`${sName} is booked with ${fName} ✅`, when)]];
   else if (step.a === 'countered') {
     const r = b.reply || {};
@@ -321,6 +331,10 @@ async function bookingChanged(env, uid, me, B, path) {
     ? [[[...family, ...watchers], m(`${sName} cancelled 🚫`, `${fName} · ${when}${note}`)]]
     : [[you, m(`${fName} cancelled 🚫`, `${when}${note}`)], [[...watchers, ...admins], m(`${fName} cancelled ${sName}'s booking 🚫`, when)]];
   else return [400, { error: 'unknown step' }];
+  if (offer && step.a === 'accepted' && full) jobs.push([await others(), m(`${fName}'s request is filled 👍`, `${when} · someone else said yes first. Thanks anyway!`)]);
+  const wasBooked = [...(b.log || []).slice(0, -1)].reverse().find(l => ['requested', 'changed', 'accepted', 'declined', 'cancelled'].includes(l.a))?.a === 'accepted';
+  if (offer && step.a === 'cancelled' && wasBooked && !full)   // a booked sitter dropped out: tell the others the spot is open again
+    jobs.push([await others(), m(`${fName} still needs a sitter 📅`, `${when} · a spot opened up. Tap to answer.`)]);
   const done = new Set([uid]), work = [];
   for (const [people, msg] of jobs) for (const p of people) if (p.uid && !p.notifyOff && !done.has(p.uid)) { done.add(p.uid); work.push(pushToUid(env, p.uid, msg)); }
   const counts = await Promise.all(work);

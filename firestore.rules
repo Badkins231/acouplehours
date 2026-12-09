@@ -58,6 +58,13 @@ service cloud.firestore {
       return d.memberId is string && d.familyId is string && d.date is string && d.date.size() == 10 && d.start is string && d.end is string
         && d.note is string && d.note.size() <= 200 && d.status in ['requested', 'countered', 'accepted', 'declined', 'cancelled'];
     }
+    // Open requests: a booking that's part of one is "accepted" exactly when its sitter holds a spot (countered can go either way).
+    function offerPath(b, g) { return /databases/$(database)/documents/businesses/$(b)/offers/$(g); }
+    function offerOK(b, d) {
+      return d.get('offerId', null) == null || d.status == 'countered'
+        || ((d.status == 'accepted') == (d.memberId in getAfter(offerPath(b, d.offerId)).data.filled));
+    }
+    function myBookingAfter(b, g) { return getAfter(/databases/$(database)/documents/businesses/$(b)/bookings/$(g + '_' + me().memberId)).data; }
     function validEntry(d) {
       return d.memberId is string && d.familyId is string && d.date is string && d.start is string && d.end is string
         && d.weekKey is string && d.rate is number && d.note is string && d.note.size() <= 200;
@@ -164,11 +171,15 @@ service cloud.firestore {
       // Schedule: a parent (or admin) asks a sitter for a time; the sitter says yes, no, or suggests other times.
       match /bookings/{k} {
         allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId) || isSitter(b, resource.data.memberId) || isWatcherOf(b, resource.data.memberId);
-        allow create: if validBooking(request.resource.data) && request.resource.data.status == 'requested'
+        allow create: if validBooking(request.resource.data) && request.resource.data.status == 'requested' && offerOK(b, request.resource.data)
+          && (request.resource.data.get('offerId', null) == null || (k == request.resource.data.offerId + '_' + request.resource.data.memberId
+              && getAfter(offerPath(b, request.resource.data.offerId)).data.familyId == request.resource.data.familyId
+              && request.resource.data.memberId in getAfter(offerPath(b, request.resource.data.offerId)).data.sitterIds))
           && request.resource.data.createdBy == request.auth.uid && newList('log').size() == 1 && lastStepMine()
           && request.resource.data.memberId in fam(b, request.resource.data.familyId).sitterIds
           && (isAdmin(b) || isParentOf(b, request.resource.data.familyId));
-        allow update: if validBooking(request.resource.data) && addsOneLogStep() && lastStepMine()
+        allow update: if validBooking(request.resource.data) && addsOneLogStep() && lastStepMine() && offerOK(b, request.resource.data)
+          && request.resource.data.get('offerId', null) == resource.data.get('offerId', null) && request.resource.data.get('need', null) == resource.data.get('need', null)
           && request.resource.data.familyId == resource.data.familyId && request.resource.data.memberId == resource.data.memberId
           && request.resource.data.createdBy == resource.data.createdBy && request.resource.data.createdAt == resource.data.createdAt
           && (isAdmin(b)
@@ -180,6 +191,26 @@ service cloud.firestore {
                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'respondedAt', 'updatedAt', 'log', 'entryId'])
                 && ((resource.data.status == 'requested' && request.resource.data.status in ['accepted', 'declined', 'countered'])
                     || (resource.data.status == 'accepted' && request.resource.data.status in ['accepted', 'cancelled', 'countered']))));
+        allow delete: if isAdmin(b) && practice(b);
+      }
+
+      // Open requests: sent to several sitters, `need` of them wanted. `filled` lists who said yes first.
+      // A sitter can only add or remove themselves, together with saying yes to (or cancelling) their own booking.
+      match /offers/{g} {
+        allow read: if isAdmin(b) || isParentOf(b, resource.data.familyId)
+          || (inBiz(b) && me().role == 'sitter' && me().memberId in resource.data.sitterIds)
+          || (inBiz(b) && me().role == 'watcher' && resource.data.sitterIds.hasAny(me().get('watchIds', [])));
+        allow create: if (isAdmin(b) || isParentOf(b, request.resource.data.familyId))
+          && request.resource.data.filled == [] && request.resource.data.need is int && request.resource.data.sitterIds is list
+          && request.resource.data.need >= 1 && request.resource.data.need < request.resource.data.sitterIds.size() && request.resource.data.sitterIds.size() <= 30;
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['filled', 'updatedAt'])
+          && request.resource.data.filled.size() <= resource.data.need
+          && (isAdmin(b) || isParentOf(b, resource.data.familyId)
+            || (inBiz(b) && me().role == 'sitter' && me().memberId in resource.data.sitterIds
+                && ((!(me().memberId in resource.data.filled) && request.resource.data.filled == resource.data.filled.concat([me().memberId])
+                     && myBookingAfter(b, g).status == 'accepted')
+                    || (me().memberId in resource.data.filled && request.resource.data.filled == resource.data.filled.removeAll([me().memberId])
+                     && myBookingAfter(b, g).status != 'accepted'))));
         allow delete: if isAdmin(b) && practice(b);
       }
     }

@@ -350,7 +350,8 @@ function subscribeBiz() {
     if (e?.code === 'permission-denied' && st.profile && retries < 5) { retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
-  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], got: {}, detail: null });
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, got: {}, detail: null });
+  const setOffers = d => { st.offers = Object.fromEntries(d.map(x => [x.id, x])); render(); };
   const p = st.profile; if (!p) return;
   const set = k => d => {
     if (k === 'entries') { st.deletedEntries = d.filter(x => x.deleted); d = d.filter(x => !x.deleted); }
@@ -369,10 +370,11 @@ function subscribeBiz() {
   if (p.role === 'admin') {
     for (const c of ['members', 'families', 'entries', 'weeks']) bizUnsubs.push(store.watch(C(c), null, set(c), onErr));
     bizUnsubs.push(store.watch(C('bookings'), null, set('bookings'), bkErr));
+    bizUnsubs.push(store.watch(C('offers'), null, setOffers, bkErr));
     return;
   }
   if (p.role === 'watcher') {   // a sitter's parent: read-only view of the sitters they're linked to
-    const ids = p.watchIds || [], kids = {}, ent = {}, wks = {}, bks = {}, fams = {}, famSub = {};
+    const ids = p.watchIds || [], kids = {}, ent = {}, wks = {}, bks = {}, fams = {}, famSub = {}, offSub = {};
     let mine = [];
     const pub = () => {
       const E = Object.values(ent).flat(), Wk = Object.values(wks).flat();
@@ -380,7 +382,9 @@ function subscribeBiz() {
       render();
     };
     const needFams = () => { for (const fid of new Set([...st.entries, ...st.weeks, ...st.bookings].map(x => x.familyId))) if (fid && !famSub[fid]) {
-      famSub[fid] = true; bizUnsubs.push(store.watchDoc(`${C('families')}/${fid}`, d => { if (d) fams[fid] = d; else delete fams[fid]; pub(); }, () => {})); } };
+      famSub[fid] = true; bizUnsubs.push(store.watchDoc(`${C('families')}/${fid}`, d => { if (d) fams[fid] = d; else delete fams[fid]; pub(); }, () => {})); } 
+      for (const oid of new Set(st.bookings.map(x => x.offerId).filter(Boolean))) if (!offSub[oid]) { offSub[oid] = true;
+        bizUnsubs.push(store.watchDoc(`${C('offers')}/${oid}`, d => { if (d) st.offers[oid] = d; else delete st.offers[oid]; render(); }, () => {})); } };
     st.got.families = true;
     bizUnsubs.push(store.watch(C('members'), ['uid', '==', st.user.uid], d => { mine = d; st.got.members = true; pub(); }, onErr));
     for (const id of ids) bizUnsubs.push(
@@ -396,13 +400,15 @@ function subscribeBiz() {
       store.watchDoc(`${C('families')}/${p.familyId}`, d => set('families')(d ? [d] : []), onErr),
       store.watch(C('entries'), ['familyId', '==', p.familyId], set('entries'), onErr),
       store.watch(C('weeks'), ['familyId', '==', p.familyId], set('weeks'), onErr),
-      store.watch(C('bookings'), ['familyId', '==', p.familyId], set('bookings'), bkErr));
+      store.watch(C('bookings'), ['familyId', '==', p.familyId], set('bookings'), bkErr),
+      store.watch(C('offers'), ['familyId', '==', p.familyId], setOffers, bkErr));
   } else {
     bizUnsubs.push(
       store.watch(C('families'), ['sitterIds', 'array-contains', p.memberId], set('families'), onErr),
       store.watch(C('entries'), ['memberId', '==', p.memberId], set('entries'), onErr),
       store.watch(C('weeks'), ['memberId', '==', p.memberId], set('weeks'), onErr),
-      store.watch(C('bookings'), ['memberId', '==', p.memberId], set('bookings'), bkErr));
+      store.watch(C('bookings'), ['memberId', '==', p.memberId], set('bookings'), bkErr),
+      store.watch(C('offers'), ['sitterIds', 'array-contains', p.memberId], setOffers, bkErr));
   }
 }
 
@@ -835,10 +841,21 @@ function activityEvents() {
     else if (l.a === 'unconfirmed') ev.push({ ...base, icon: '⏪', title: `${who(w.memberId)} took back the confirmation for ${f}`, sub: wk });
     else if (l.a === 'disputed') ev.push({ ...base, icon: '↩️', title: `${who(w.memberId)} sent back the payment from ${f}`, sub: wk + (l.note ? ` · "${l.note}"` : '') });
   }
+  // An open request sent to several sitters: show the family's own group steps once, not once per sitter.
+  const gKey = (b, l) => b.offerId && !isSitter() && ['requested', 'changed', 'cancelled'].includes(l.a) && l.uid !== member(b.memberId)?.uid ? `${b.offerId}|${l.a}|${l.uid}|${Math.round(l.t / 3000)}` : null;
+  const gCount = {}, grpSeen = new Set();
+  for (const b of st.bookings || []) for (const l of b.log || []) { const k = gKey(b, l); if (k) gCount[k] = (gCount[k] || 0) + 1; }
   for (const b of st.bookings || []) for (const l of b.log || []) {
     if (l.a === 'logged') continue;
+    let title = bkLogText(b, l);
+    const k = gKey(b, l);
+    if (k && gCount[k] > 1) {
+      if (grpSeen.has(k)) continue; grpSeen.add(k);
+      const n = groupOf(b).length, o = offerOf(b), who = l.uid === st.user.uid ? 'You' : (l.by || 'Someone');
+      if (!isWatcher()) title = { requested: `${who} asked ${n} sitters to sit for ${famName(b.familyId)}${o ? ' · ' + needTxt(o) : ''}`, changed: `${who} changed the open request`, cancelled: `${who} cancelled the open request` }[l.a];
+    }
     ev.push({ t: l.t, actor: l.uid, icon: { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
-      title: bkLogText(b, l), sub: `${fmtDate(parseDT(b.date))} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
+      title, sub: `${fmtDate(parseDT(b.date))} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
   }
   const mine = new Set([me, ...(st.profile.watchIds || [])]);
   const relevant = id => isAdmin() || mine.has(id) || payout(id).payTo === me || isParent() && st.families.some(f => (f.sitterIds || []).some(s => s === id || receiverOf(s) === id));
@@ -888,7 +905,16 @@ function viewAccount() {   // parent + sitter + sitter's parent
    bookings/{id}: { familyId, memberId, date, start, end, note, status, reply: { start, end } | null, entryId, createdBy, log: [{ t, by, uid, a, ... }] }
    status: requested → accepted | declined | countered (→ accepted when the family OKs the new time) · either side can cancel. */
 const BK = { requested: { t: 'Waiting for answer', c: 'warn' }, countered: { t: 'New time suggested', c: 'info' },
-  accepted: { t: 'Booked ✓', c: 'ok' }, declined: { t: "Can't make it", c: 'bad' }, cancelled: { t: 'Cancelled', c: '' } };
+  accepted: { t: 'Booked ✓', c: 'ok' }, declined: { t: "Can't make it", c: 'bad' }, cancelled: { t: 'Cancelled', c: '' }, filled: { t: 'Spot filled', c: '' } };
+/* Open requests (offers/{id}: { familyId, need, sitterIds, filled }): a family asks several sitters at once and needs only `need` of them.
+   The first to say yes get the spots (filled); everyone else's request then shows as "Spot filled". Their bookings are `${offerId}_${memberId}`. */
+const offerOf = b => b?.offerId ? (st.offers || {})[b.offerId] : null;
+const holdsSpot = b => !!offerOf(b)?.filled?.includes(b.memberId);
+const offerFull = o => !!o && (o.filled || []).length >= o.need;
+const bkS = b => b.offerId && ['requested', 'countered'].includes(b.status) && offerFull(offerOf(b)) && !holdsSpot(b) ? 'filled' : b.status;
+const groupOf = b => b?.offerId ? (st.bookings || []).filter(x => x.offerId === b.offerId) : b ? [b] : [];
+const needTxt = o => o.need === 1 ? 'first to say yes gets it' : `needs ${o.need} · first ${o.need} to say yes get it`;
+const openGroup = b => familySide(b) && !!b.offerId && !!offerOf(b) && !offerFull(offerOf(b)) && bkS(b) === 'requested';
 const bkSpan = b => `${fmtHM(b.start)} – ${fmtHM(b.end)}`;
 const bkDay = date => date === dIn(Date.now()) ? 'Today' : date === dIn(addDays(Date.now(), 1)) ? 'Tomorrow' : fmtDate(parseDT(date));
 const bkMins = b => { const s = toMin(b.start); let e = toMin(b.end); if (e <= s) e += 1440; return [s, e]; };
@@ -899,7 +925,7 @@ const bkByTime = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare
 const familySide = b => isAdmin() || (isParent() && st.profile.familyId === b.familyId);
 const sitterSide = b => isSitter() && b.memberId === st.profile.memberId;
 // Waiting on me: sitters answer requests; parents and admins answer a suggested new time.
-const needsMe = () => (st.bookings || []).filter(b => b.date >= dIn(Date.now()) && ((sitterSide(b) && b.status === 'requested') || (familySide(b) && b.status === 'countered')));
+const needsMe = () => (st.bookings || []).filter(b => b.date >= dIn(Date.now()) && ((sitterSide(b) && bkS(b) === 'requested') || (familySide(b) && bkS(b) === 'countered')));
 const bkStep = (b, a, extra = {}) => [...(b?.log || []), { t: Date.now(), by: myName(), uid: st.user.uid, a, ...extra }];
 function bkLogText(b, l) {
   const me = l.uid === st.user.uid, who = me ? 'You' : (l.by || 'Someone');
@@ -909,11 +935,19 @@ function bkLogText(b, l) {
     cancelled: `${who} cancelled`, logged: `${who} added the hours` }[l.a] || l.a) + (l.note ? ` · "${l.note}"` : '');
 }
 function bookingRow(b, noDay) {
-  const s = (sitterSide(b) && b.status === 'requested') || (familySide(b) && b.status === 'countered') ? { t: 'Please answer', c: 'warn' } : (BK[b.status] || BK.requested);
+  const now = bkS(b), o = offerOf(b);
+  const s = (sitterSide(b) && now === 'requested') || (familySide(b) && now === 'countered') ? { t: 'Please answer', c: 'warn' } : (BK[now] || BK.requested);
+  const grp = o && ['requested', 'countered'].includes(now) ? `<div class="sub">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}</div>` : '';
   const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
   const when = b.status === 'countered' && b.reply ? `${bkSpan(b)} → can do ${bkReplyWhen(b, b.reply)}` : bkSpan(b);
   return `<button class="row" data-act="openBooking" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
-    <div class="sub">${noDay ? "" : esc(bkDay(b.date)) + " · "}${esc(when)}</div>${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
+    <div class="sub">${noDay ? "" : esc(bkDay(b.date)) + " · "}${esc(when)}</div>${grp}${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
+}
+// Family side: one row for an open request sent to several sitters.
+function offerRow(o, bs) {
+  const b = bs[0], f = (o.filled || []).length;
+  return `<button class="row" data-act="openOffer" data-id="${o.id}"><div style="font-size:26px;width:36px;text-align:center">👥</div><div class="grow"><div class="name">${isAdmin() ? esc(famName(o.familyId)) + ' · ' : ''}${bs.length === 1 ? `Waiting on ${esc(sitterName(bs[0].memberId))}` : `Open to ${bs.length} sitters`}</div>
+    <div class="sub">${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</div><div class="sub">${o.need === 1 ? 'First to say yes gets it' : `Need ${o.need} · ${f} of ${o.need} filled`}</div></div><span class="badge warn">${f ? `${f} of ${o.need}` : 'Waiting'}</span><span class="chev">›</span></button>`;
 }
 // Small "what's next" card on the home tabs.
 function nextUpCard() {
@@ -929,8 +963,14 @@ function viewSchedule() {
   const today = dIn(Date.now()), all = st.bookings || [], need = needsMe().sort(bkByTime);
   let h = isAdmin() || isParent() ? `<button class="btn primary block" data-act="newBooking">📅 Ask a sitter</button>` : '';
   if (need.length) h += `<h3>👋 Needs your answer</h3><div class="list">${need.map(bookingRow).join('')}</div>`;
-  const waiting = all.filter(b => b.date >= today && !need.includes(b) && ['requested', 'countered'].includes(b.status)).sort(bkByTime);
-  if (waiting.length) h += `<h3>⏳ Waiting for an answer</h3><div class="list">${waiting.map(bookingRow).join('')}</div>`;
+  const waiting = all.filter(b => b.date >= today && !need.includes(b) && ['requested', 'countered'].includes(bkS(b))).sort(bkByTime);
+  const rows = [], seen = new Set();
+  for (const b of waiting) {
+    if (!openGroup(b)) { rows.push(bookingRow(b)); continue; }
+    if (seen.has(b.offerId)) continue; seen.add(b.offerId);
+    rows.push(offerRow(offerOf(b), groupOf(b).filter(x => x.status !== 'cancelled')));
+  }
+  if (rows.length) h += `<h3>⏳ Waiting for an answer</h3><div class="list">${rows.join('')}</div>`;
   const since = dIn(addDays(Date.now(), -21));
   const toLog = isSitter() ? all.filter(b => sitterSide(b) && b.status === 'accepted' && bkStarted(b) && b.date >= since && !b.entryId).sort(bkByTime) : [];
   const up = all.filter(b => b.status === 'accepted' && b.date >= today && !toLog.includes(b)).sort(bkByTime);
@@ -940,28 +980,33 @@ function viewSchedule() {
   let day = null;
   for (const b of up) { if (b.date !== day) { h += `${day ? '</div>' : ''}<p class="sub" style="margin:12px 6px 4px;font-weight:800">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</p><div class="list">`; day = b.date; } h += bookingRow(b, true); }
   if (day) h += '</div>';
-  const past = all.filter(b => !toLog.includes(b) && ((b.date < today && b.date >= since) || (b.date >= today && ['declined', 'cancelled'].includes(b.status)))).sort((a, b) => bkByTime(b, a));
+  const past = all.filter(b => !toLog.includes(b) && !(familySide(b) && bkS(b) === 'filled')
+    && ((b.date < today && b.date >= since) || (b.date >= today && ['declined', 'cancelled', 'filled'].includes(bkS(b))))).sort((a, b) => bkByTime(b, a));
   if (past.length) h += `<h3>Earlier & cancelled</h3><div class="list">${past.slice(0, 30).map(bookingRow).join('')}</div>`;
   return h;
 }
 function bookingSheet(id) {
   const b = (st.bookings || []).find(x => x.id === id); if (!b) return;
-  const s = BK[b.status] || BK.requested, mine = sitterSide(b), fam = familySide(b), future = !bkStarted(b);
+  const now = bkS(b), s = BK[now] || BK.requested, mine = sitterSide(b), fam = familySide(b), future = !bkStarted(b), o = offerOf(b);
   const clash = mine ? (st.bookings || []).filter(x => x.id !== b.id && x.status === 'accepted' && x.memberId === b.memberId && bkOverlap(x, b)) : [];
   const btn = (v, label, cls = '') => `<button class="btn ${cls} block" value="${v}" formnovalidate>${label}</button>`;
   const lastNote = [...(b.log || [])].reverse().find(l => ['declined', 'cancelled'].includes(l.a))?.note;
   let acts = '';
-  if (mine && b.status === 'requested' && future) acts += btn('yes', '✅ Yes, I can', 'primary') + btn('but', '💬 Yes, but… (other times or a note)', 'soft') + btn('no', "❌ Can't make it");
-  if (mine && b.status === 'accepted' && future) acts += btn('but', '💬 Suggest a change (day, times or a note)', 'soft') + btn('drop', "Can't make it anymore");
-  if (mine && b.status === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
-  if (fam && b.status === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkReplyWhen(b, b.reply)} works`, 'primary');
-  if (fam && ['requested', 'countered', 'accepted'].includes(b.status) && future) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', b.status === 'accepted' ? 'Cancel booking' : 'Cancel request');
+  if (mine && now === 'requested' && future) acts += btn('yes', '✅ Yes, I can', 'primary') + btn('but', '💬 Yes, but… (other times or a note)', 'soft') + btn('no', "❌ Can't make it");
+  if (mine && now === 'accepted' && future) acts += btn('but', '💬 Suggest a change (day, times or a note)', 'soft') + btn('drop', "Can't make it anymore");
+  if (mine && now === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
+  if (fam && now === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkReplyWhen(b, b.reply)} works`, 'primary');
+  if (fam && o && future && groupOf(b).some(x => ['requested', 'countered', 'accepted'].includes(x.status))) acts += btn('change', '✏️ Change day or time (for everyone asked)', 'soft')
+    + (now === 'accepted' ? btn('cancelBk', `Cancel ${esc(sitterName(b.memberId).split(' ')[0])}'s booking (opens the spot again)`) : '') + btn('cancelAll', 'Cancel the whole request');
+  else if (fam && ['requested', 'countered', 'accepted'].includes(now) && future) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', now === 'accepted' ? 'Cancel booking' : 'Cancel request');
+  const grp = o ? `<div class="sub" style="margin-top:6px">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}${fam ? ` · ${(o.filled || []).length} of ${o.need} filled` : ''}</div>`
+    + (now === 'filled' ? `<div class="name" style="margin-top:8px">${mine ? 'Someone else said yes first, so this one is taken. Thanks anyway! 💜' : 'The spot was filled by someone else.'}</div>` : '') : '';
   openSheet(`<h2>${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} 📅</h2>
     <p class="sub" style="margin:0">${isSitter() ? '' : esc(famName(b.familyId)) + ' · '}<span class="badge ${s.c}">${s.t}</span></p>
     <div class="card" style="margin:12px 0"><div class="name">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</div>
       <div class="sub" style="font-size:16px">${esc(bkSpan(b))} · ${fmtH(entryHours(b))}</div>
-      ${b.note ? `<div class="sub" style="margin-top:4px">📝 ${esc(b.note)}</div>` : ''}
-      ${b.status === 'countered' && b.reply ? `<div class="name" style="margin-top:10px">💬 ${esc(sitterSide(b) ? 'You' : sitterName(b.memberId))} can do ${esc(bkReplyWhen(b, b.reply))}</div>${b.reply.note ? `<div class="sub">"${esc(b.reply.note)}"</div>` : ''}` : ''}
+      ${b.note ? `<div class="sub" style="margin-top:4px">📝 ${esc(b.note)}</div>` : ''}${grp}
+      ${now === 'countered' && b.reply ? `<div class="name" style="margin-top:10px">💬 ${esc(sitterSide(b) ? 'You' : sitterName(b.memberId))} can do ${esc(bkReplyWhen(b, b.reply))}</div>${b.reply.note ? `<div class="sub">"${esc(b.reply.note)}"</div>` : ''}` : ''}
       ${['declined', 'cancelled'].includes(b.status) && lastNote ? `<div class="sub" style="margin-top:8px">"${esc(lastNote)}"</div>` : ''}</div>
     ${clash.length ? `<p class="formmsg" style="display:block">⚠️ You're already booked then: ${esc(clash.map(x => famName(x.familyId) + ' ' + bkSpan(x)).join(', '))}</p>` : ''}
     ${acts}
@@ -972,20 +1017,50 @@ function bookingSheet(id) {
     no: () => () => replySheet(b, 'declined'),
     drop: () => () => replySheet(b, 'cancelled'),
     cancelBk: () => () => replySheet(b, 'cancelled'),
+    cancelAll: () => () => replySheet(b, 'cancelled', true),
     log: () => () => entrySheet(null, b.memberId, b.familyId, { date: b.date, start: b.start, end: b.end, bid: b.id }),
     ok: () => bkUpdate(b, { status: 'accepted', date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'accepted', { date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'Booked! 🎉'),
     change: () => () => requestSheet(b)
   }, 'bookingView');
 }
 async function bkUpdate(b, data, a, extra, msg) {
-  const path = `${B()}/bookings/${b.id}`;
-  await store.commit([{ op:'update', path, data: { ...data, updatedAt: Date.now(), log: bkStep(b, a, extra) } }]);
+  const path = `${B()}/bookings/${b.id}`, ops = [{ op:'update', path, data: { ...data, updatedAt: Date.now(), log: bkStep(b, a, extra) } }];
+  if (b.offerId) {   // keep the open request's list of who has a spot in step with this booking
+    const op = `${B()}/offers/${b.offerId}`, o = (await store.get(op)) || offerOf(b), filled = o?.filled || [], has = filled.includes(b.memberId);
+    if (o && data.status === 'accepted' && !has) {
+      if (filled.length >= o.need) { alert(sitterSide(b) ? 'Sorry, someone else just said yes and the spot is filled. Thanks anyway! 💜' : `All ${o.need === 1 ? 'spots are' : o.need + ' spots are'} already filled. Cancel someone's booking first if you want to switch.`); return false; }
+      ops.push({ op:'update', path: op, data: { filled: [...filled, b.memberId], updatedAt: Date.now() } });
+    }
+    if (o && ['requested', 'declined', 'cancelled'].includes(data.status) && has) ops.push({ op:'update', path: op, data: { filled: filled.filter(x => x !== b.memberId), updatedAt: Date.now() } });
+  }
+  try { await store.commit(ops); }
+  catch (e) { if (b.offerId && e?.code === 'permission-denied') { alert('Sorry, that spot was just filled by someone else.'); return false; } throw e; }
   notify('booking', path); toast(msg);
 }
 // Sitter: "Yes, but…" / "Can't make it" / "Can't make it anymore"; family: cancel. Each can carry a note.
-function replySheet(b, status) {
-  const counter = status === 'countered', title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : '🚫 Cancel';
-  openSheet(`<h2>${title}</h2><p class="sub" style="margin:0">${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} · ${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</p>
+// Family: everyone an open request went to, and where each one stands.
+function offerSheet(b) {
+  const o = offerOf(b); if (!o) return bookingSheet(b.id);
+  const bs = groupOf(b), future = !bkStarted(b), f = (o.filled || []).length, h = {};
+  const rows = bs.map(x => { h['bk_' + x.id] = () => () => bookingSheet(x.id); const s = BK[bkS(x)] || BK.requested;
+    return `<button class="row" value="bk_${x.id}" formnovalidate style="width:100%">${avatar(sitterName(x.memberId), 32)}<div class="grow"><div class="name">${esc(sitterName(x.memberId))}</div>${x.status === 'countered' && x.reply ? `<div class="sub">Can do ${esc(bkReplyWhen(x, x.reply))}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`; }).join('');
+  openSheet(`<h2>Open request 👥</h2><p class="sub" style="margin:0">${esc(famName(b.familyId))} · ${o.need === 1 ? 'first to say yes gets it' : `need ${o.need}`} · ${f} of ${o.need} filled</p>
+    <div class="card" style="margin:12px 0"><div class="name">${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</div>${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div>
+    <div class="list">${rows}</div>
+    ${future && familySide(b) ? `<button class="btn soft block" value="change" formnovalidate style="margin-top:12px">✏️ Change day or time (for everyone)</button><button class="btn block" value="cancelAll" formnovalidate>Cancel the whole request</button>` : ''}
+    <div class="actions"><button class="btn" value="cancel" formnovalidate>Close</button></div>`,
+    { ...h, change: () => () => requestSheet(b), cancelAll: () => () => replySheet(b, 'cancelled', true) }, 'offerView');
+}
+// Family: change or cancel every booking of an open request at once (the spots start empty again).
+async function groupWrite(b, data, a, extra) {
+  const now = Date.now(), live = groupOf(b).filter(x => !['cancelled', ...(data.status === 'cancelled' ? ['declined'] : [])].includes(x.status));
+  const ops = live.map(x => ({ op:'update', path: `${B()}/bookings/${x.id}`, data: { ...data, updatedAt: now, log: bkStep(x, a, extra) } }));
+  ops.push({ op:'update', path: `${B()}/offers/${b.offerId}`, data: { filled: [], updatedAt: now } });
+  await store.commit(ops); ops.slice(0, -1).forEach(o => notify('booking', o.path));
+}
+function replySheet(b, status, all = false) {
+  const counter = status === 'countered', title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : all ? '🚫 Cancel the whole request' : '🚫 Cancel';
+  openSheet(`<h2>${title}</h2><p class="sub" style="margin:0">${all ? `Everyone asked (${groupOf(b).length})` : esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} · ${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</p>
     ${counter ? `<p class="hint">Change the day or times to what works for you, and/or add a note.</p>
       <label>Day<input type="date" name="date" required value="${b.date}"></label>
       <div class="two"><label>I can start<input type="time" name="start" required value="${b.start}"></label><label>I can stay until<input type="time" name="end" required value="${b.end}"></label></div>` : ''}
@@ -993,6 +1068,7 @@ function replySheet(b, status) {
     ${sheetActions({ save: counter || status === 'declined' ? 'Send' : 'Cancel it' })}`, {
     async save(fd) {
       const note = (fd.note || '').trim().slice(0, 200);
+      if (all) { await groupWrite(b, { status: 'cancelled', respondedAt: Date.now() }, 'cancelled', note ? { note } : {}); toast('Cancelled'); return; }
       if (!counter) return bkUpdate(b, { status, respondedAt: Date.now() }, status, note ? { note } : {}, status === 'declined' ? 'Sent' : 'Cancelled');
       if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
       const same = fd.date === b.date && fd.start === b.start && fd.end === b.end;
@@ -1003,6 +1079,14 @@ function replySheet(b, status) {
     }
   }, 'bookingReply');
 }
+// Ask sheet: with 2+ sitters ticked, ask how many are needed (fewer than all = first to say yes).
+function syncNeed() {
+  const box = sheetForm.querySelector('[data-need]'), sel = sheetForm.elements.need; if (!box || !sel) return;
+  const fid = sheetForm.elements.fid?.value, n = sheetForm.querySelectorAll(`[data-fam="${fid}"] input:checked`).length, cur = sel.value || '1';
+  box.hidden = n < 2; if (n < 2) return;
+  sel.innerHTML = Array.from({ length: n - 1 }, (_, i) => `<option value="${i + 1}">${i + 1} · ${i ? `first ${i + 1} to say yes` : 'first to say yes gets it'}</option>`).join('') + `<option value="all">All ${n} · book each one</option>`;
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : '1';
+}
 // Parent / admin: ask one or more sitters for a time, or change a request.
 function requestSheet(b, pre = {}) {
   const admin = isAdmin(), fams = admin ? [...st.families].sort(byName) : st.families.filter(f => f.id === st.profile.familyId);
@@ -1012,13 +1096,14 @@ function requestSheet(b, pre = {}) {
   let last = {}; try { last = JSON.parse(LS.getItem('lh.lastBook') || '{}'); } catch {}
   const boxes = fams.flatMap(f => (f.sitterIds || []).map(mid => `<label class="check" data-fam="${f.id}" style="margin-top:6px" ${f.id === fid ? '' : 'hidden'}><input type="checkbox" name="s_${f.id}_${mid}" ${mid === pre.mid && f.id === fid ? 'checked' : ''}> ${esc(sitterName(mid))}</label>`)).join('');
   openSheet(`<h2>${b ? 'Change the request' : 'Ask a sitter'} 📅</h2>
-    ${b ? `<p class="sub" style="margin:0">${esc(sitterName(b.memberId))} · ${esc(famName(b.familyId))}</p>`
+    ${b ? `<p class="sub" style="margin:0">${b.offerId ? `Everyone asked: ${esc(groupOf(b).filter(x => x.status !== 'cancelled').map(x => sitterName(x.memberId).split(' ')[0]).join(', '))}` : esc(sitterName(b.memberId))} · ${esc(famName(b.familyId))}</p>`
       : (fams.length > 1 ? `<label>Family<select name="fid">${fams.map(f => `<option value="${f.id}" ${f.id === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>` : `<input type="hidden" name="fid" value="${fid}">`)
-        + `<label style="margin-bottom:4px">Who? <span style="font-weight:500">(tick one or more; each answers on their own)</span></label>${boxes || '<p class="hint">No sitters are assigned to this family yet.</p>'}`}
+        + `<div class="flex" style="margin:12px 0 4px"><b class="grow">Who?</b>${boxes ? '<button type="button" class="link" data-act="tickAll">Ask everyone</button>' : ''}</div>${boxes || '<p class="hint">No sitters are assigned to this family yet.</p>'}
+        <div data-need hidden><label>How many sitters do you need?<select name="need"></select></label><p class="hint" style="margin-top:4px">Everyone ticked gets the request. Once enough say yes, it's filled and the rest are told they're not needed.</p></div>`}
     <label>Day<input type="date" name="date" required value="${b?.date ?? dIn(Date.now())}"></label>
     <div class="two"><label>Start<input type="time" name="start" required value="${b?.start ?? last.start ?? '18:00'}"></label><label>End<input type="time" name="end" required value="${b?.end ?? last.end ?? '22:00'}"></label></div>
     <label>Note<input name="note" maxlength="200" autocomplete="off" placeholder="Optional, e.g. dinner at 6, bedtime 8:30" value="${esc(b?.note)}"></label>
-    <p class="hint">If End is earlier than Start, it ends after midnight.${b?.status === 'accepted' ? ' Changing a booked time asks the sitter again.' : ''}</p>
+    <p class="hint">If End is earlier than Start, it ends after midnight.${b?.offerId ? ' Changing it asks everyone again, and any spots already filled open back up.' : b?.status === 'accepted' ? ' Changing a booked time asks the sitter again.' : ''}</p>
     ${sheetActions({ save: b ? 'Send change' : 'Send request' })}`, {
     async save(fd) {
       if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
@@ -1027,6 +1112,7 @@ function requestSheet(b, pre = {}) {
       LS.setItem('lh.lastBook', JSON.stringify({ start: fd.start, end: fd.end }));
       if (b) {
         if (b.date === fd.date && b.start === fd.start && b.end === fd.end && (b.note || '') === note) return;
+        if (b.offerId) { await groupWrite(b, { date: fd.date, start: fd.start, end: fd.end, note, status: 'requested', reply: null }, 'changed', { date: fd.date, start: fd.start, end: fd.end }); toast('Change sent to everyone 📅'); return; }
         const path = `${B()}/bookings/${b.id}`;
         await store.commit([{ op:'update', path, data: { date: fd.date, start: fd.start, end: fd.end, note, status: 'requested', reply: null, updatedAt: now,
           log: bkStep(b, 'changed', { date: fd.date, start: fd.start, end: fd.end }) } }]);
@@ -1035,12 +1121,15 @@ function requestSheet(b, pre = {}) {
       const f = fd.fid || fid, mids = (family(f)?.sitterIds || []).filter(mid => fd[`s_${f}_${mid}`]);
       if (!mids.length) { alert('Tick the sitter (or sitters) you want to ask.'); return false; }
       if (admin) LS.setItem('lh.bookFam', f);
-      const ops = mids.map(mid => ({ op:'set', path: `${B()}/bookings/${store.newId()}`, data: { familyId: f, memberId: mid, date: fd.date, start: fd.start, end: fd.end, note,
+      // Fewer needed than asked: it's an open request, first to say yes gets the spot(s).
+      const need = mids.length > 1 && fd.need && fd.need !== 'all' ? Math.min(+fd.need, mids.length - 1) : 0, offerId = need ? store.newId() : null;
+      const ops = mids.map(mid => ({ op:'set', path: `${B()}/bookings/${offerId ? offerId + '_' + mid : store.newId()}`, data: { familyId: f, memberId: mid, date: fd.date, start: fd.start, end: fd.end, note,
         status: 'requested', reply: null, entryId: null, createdBy: st.user.uid, createdByName: myName(), createdAt: now, updatedAt: now,
-        log: [{ t: now, by: myName(), uid: st.user.uid, a: 'requested' }] } }));
-      await store.commit(ops); ops.forEach(o => notify('booking', o.path));
+        ...(offerId ? { offerId, need } : {}), log: [{ t: now, by: myName(), uid: st.user.uid, a: 'requested' }] } }));
+      if (offerId) ops.unshift({ op:'set', path: `${B()}/offers/${offerId}`, data: { familyId: f, need, sitterIds: mids, filled: [], createdBy: st.user.uid, createdAt: now, updatedAt: now } });
+      await store.commit(ops); ops.filter(o => o.path.includes('/bookings/')).forEach(o => notify('booking', o.path));
       st.tab = 'schedule'; st.detail = null;
-      toast(mids.length > 1 ? `Asked ${mids.length} sitters 📅` : `Asked ${sitterName(mids[0])} 📅`);
+      toast(need ? `Sent to ${mids.length} sitters · ${need === 1 ? 'first to say yes gets it' : `need ${need}`} 📅` : mids.length > 1 ? `Asked ${mids.length} sitters 📅` : `Asked ${sitterName(mids[0])} 📅`);
     }
   }, 'booking');
 }
@@ -1064,6 +1153,7 @@ async function clearTest() {
   const ops = [...st.entries, ...(st.deletedEntries || [])].map(e => ({ op:'delete', path:`${B()}/entries/${e.id}` }))
     .concat((st.allWeeks || []).map(w => ({ op:'delete', path:`${B()}/weeks/${w.id}` })))
     .concat((st.bookings || []).map(b => ({ op:'delete', path:`${B()}/bookings/${b.id}` })))
+    .concat(Object.keys(st.offers || {}).map(id => ({ op:'delete', path:`${B()}/offers/${id}` })))
     .concat(Object.values(st.payouts || {}).filter(p => p.history?.length).map(p => ({ op:'update', path:`${B()}/payouts/${p.id}`, data: { history: [] } })));
   try { for (let i = 0; i < ops.length; i += 400) await store.commit(ops.slice(i, i + 400)); toast('Test data cleared 🧹'); }
   catch (e) { alert("Couldn't clear everything: " + friendly(e) + '\n\n(If this says permission, the new database rules may not be published yet.)'); }
@@ -1587,6 +1677,8 @@ const ACT = {
   markRead() { st.actNewSince = Date.now(); markSeen(); render(); },
   newBooking(_, el) { requestSheet(null, { mid: el?.dataset.mid, fid: el?.dataset.fid }); },
   openBooking(id) { bookingSheet(id); },
+  openOffer(id) { const b = (st.bookings || []).filter(x => x.offerId === id).sort((a, c) => (a.status === 'cancelled') - (c.status === 'cancelled'))[0]; if (b) offerSheet(b); },
+  tickAll() { const fid = sheetForm.elements.fid?.value; sheetForm.querySelectorAll(`[data-fam="${fid}"] input`).forEach(i => i.checked = true); syncNeed(); },
   pickMethod(v) { const i = sheetForm.elements.method; if (i) { i.value = v; i.setCustomValidity(''); } },
   goLive() { goLive(); },
   async resetFor(id) {
@@ -1674,6 +1766,7 @@ sheetForm.addEventListener('input', e => {
   const k = sheetForm.dataset.kind, t = e.target;
   if (k === 'entry') updatePreview();
   if (k === 'booking' && t.name === 'fid') sheetForm.querySelectorAll('[data-fam]').forEach(d => d.hidden = d.dataset.fam !== t.value);
+  if (k === 'booking' && t.name !== 'need') syncNeed();
   if (k === 'family' && t.name === 'add' && sheetForm.elements.addRate) sheetForm.elements.addRate.value = member(t.value)?.rate ?? '';
   if (k === 'member' && t.name === 'role') { sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value); sheetForm.querySelectorAll('[data-notfor]').forEach(d => d.hidden = d.dataset.notfor === t.value); }
   if (k === 'member' && t.name === 'fid') sheetForm.querySelector('[data-newfam]').hidden = t.value !== 'new';
