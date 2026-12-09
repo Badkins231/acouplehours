@@ -1954,15 +1954,13 @@ function memberSheet(id, role, presetFid) {
     }
   }, 'member');
 }
-// Unlinking someone also deletes their users/{uid} sign-in link. If that's already gone
-// (e.g. they were removed before), the database refuses the whole save, so try again without it.
+// Unlinking someone also deletes their old sign-in link (users/{uid}) and old invite codes. Any of those may
+// already be gone, and the database refuses to delete what isn't there, so save the real change first,
+// then tidy up one by one and ignore what's already gone. (A login left pointing here repairs itself, see checkLink.)
 async function commitSkipGoneUser(ops) {
-  try { await store.commit(ops); }
-  catch (e) {
-    const rest = ops.filter(o => !(o.op === 'delete' && o.path.startsWith('users/')));
-    if (e?.code !== 'permission-denied' || rest.length === ops.length) throw e;
-    await store.commit(rest);
-  }
+  const tidy = o => o.op === 'delete' && /^(users|invites|invitesByEmail)\//.test(o.path);
+  await store.commit(ops.filter(o => !tidy(o)));
+  for (const o of ops.filter(tidy)) await store.commit([o]).catch(e => console.warn('tidy', o.path, e?.code));
 }
 // One invite = invites/{code}; with an email it also gets invitesByEmail/{email} so signing up with that email finds it.
 function inviteOps(p, code, oldEmail) {
