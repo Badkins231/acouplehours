@@ -96,6 +96,9 @@ div.row{cursor:default}
 .wkchip.ok{background:var(--mint-2);color:var(--mint)}
 .wkchip.warn{background:var(--sun-2);color:var(--sun)}
 .wkchip.info{background:var(--sky-2);color:var(--sky)}
+#ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 6px);z-index:20;transform:translate(-50%,0);opacity:0;pointer-events:none;
+  background:var(--card);color:var(--accent);font-size:14px;font-weight:800;padding:8px 16px;border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.15);transition:opacity .15s}
+#ptr.on{opacity:1}
 .tabs button{position:relative}
 .tabs .dot{position:absolute;top:1px;left:calc(50% + 6px);min-width:17px;height:17px;line-height:17px;padding:0 4px;border-radius:999px;background:var(--pink);color:#fff;font-size:10px;font-weight:800}
 .note{font-size:14px;padding:10px 12px;border-radius:14px;margin-top:10px}
@@ -2148,6 +2151,29 @@ sheetForm.addEventListener('input', e => {
   if (k === 'member' && t.name === 'fid') sheetForm.querySelector('[data-newfam]').hidden = t.value !== 'new';
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !sheet.open) render(); });
+// Pull down at the top of any tab to reload: picks up the newest version of the app (data is already live).
+(() => {
+  const ind = document.createElement('div'); ind.id = 'ptr'; document.body.appendChild(ind);
+  const GO = 80; let y0 = null, d = 0;
+  const reset = () => { y0 = null; d = 0; ind.classList.remove('on'); ind.style.transform = ''; };
+  addEventListener('touchstart', e => { y0 = scrollY <= 0 && !sheet.open && e.touches.length === 1 ? e.touches[0].clientY : null; d = 0; }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    if (scrollY > 0) return reset();
+    d = Math.max(0, e.touches[0].clientY - y0);
+    ind.classList.toggle('on', d > 15);
+    ind.style.transform = `translate(-50%, ${Math.min(d, 130) * 0.5}px)`;
+    ind.textContent = d > GO ? '↻ Release to refresh' : '↓ Pull to refresh';
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (y0 == null) return;
+    if (d <= GO) return reset();
+    y0 = null; ind.textContent = '↻ Refreshing…';
+    const upd = navigator.serviceWorker?.getRegistration?.().then(r => r && r.update()).catch(() => {});
+    Promise.race([upd, new Promise(r => setTimeout(r, 1500))]).finally(() => location.reload());
+  }, { passive: true });
+  addEventListener('touchcancel', reset, { passive: true });
+})();
 
 /* ---------- start ---------- */
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
