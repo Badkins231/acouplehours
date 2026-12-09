@@ -5,7 +5,7 @@
 //   VAPID_PRIVATE_JWK   the JSON line from private/vapid.txt
 //   VAPID_PUBLIC_KEY    the long key from private/vapid.txt
 //   FIREBASE_SA         the whole Firebase service-account JSON file
-// Cron trigger (Worker → Settings → Triggers): 0 * * * *   (every hour, for the weekly reminder)
+// Cron trigger (Worker → Settings → Triggers): */15 * * * *   (every 15 minutes, for job reminders and the weekly reminder)
 
 const PROJECT = 'little-hours-cbeaa';
 const API_KEY = 'AIzaSyAk9k51JcIZy9OMMACDJXgk1_-wRL2qaj0';          // public web key, same as config.js
@@ -343,7 +343,50 @@ async function bookingChanged(env, uid, me, B, path) {
 }
 
 // Hourly: on the last day of each group's pay week at 6pm (group's own time zone), remind sitters.
+// Every 15 minutes: remind sitters before jobs they're booked for, at the times they picked (a day, 2 hours or 1 hour before).
+// Each reminder is sent once per booking time; if the job moves, the reminder is sent again for the new time.
+const REMIND_BEFORE = { day: 24 * 60, '2h': 120, '1h': 60 };   // minutes before the start
+const REMIND_LATE = 30;                                         // still send up to 30 minutes late, never after that
+async function fsQuery(env, parent, collectionId, field, value) {
+  const r = await fetch(FS + parent + ':runQuery', { method: 'POST', headers: { Authorization: 'Bearer ' + await googleToken(env), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: { from: [{ collectionId }], where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: value } } } } }) });
+  if (!r.ok) throw new Error('Firestore ' + r.status + ' ' + await r.text());
+  return (await r.json()).filter(x => x.document).map(x => docOf(x.document));
+}
+// "2026-12-10" + "18:00" in the group's time zone → epoch ms
+function zonedTime(date, time, tz) {
+  const [y, mo, d] = date.split('-').map(Number), [h, mi] = time.split(':').map(Number), guess = Date.UTC(y, mo - 1, d, h, mi);
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })
+    .formatToParts(new Date(guess)).map(x => [x.type, +x.value]));
+  return guess - (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - guess);
+}
+async function jobReminders(env, now = Date.now()) {
+  let sent = 0;
+  for (const b of await fsList(env, 'businesses')) {
+    if (!b.tz) continue;
+    const members = (await fsList(env, `businesses/${b.id}/members`)).filter(m => m.role === 'sitter' && m.active !== false && m.uid && !m.notifyOff && (m.remind || []).length);
+    if (!members.length) continue;
+    let fams = null;
+    for (const k of await fsQuery(env, `businesses/${b.id}`, 'bookings', 'status', 'accepted')) {
+      const s = members.find(m => m.id === k.memberId); if (!s || !k.date || !k.start) continue;
+      const start = zonedTime(k.date, k.start, b.tz), stamp = `${k.date} ${k.start}`;
+      if (start <= now || start - now > 25 * 3600e3) continue;
+      for (const key of s.remind) {
+        const at = start - (REMIND_BEFORE[key] || 0) * 60e3, field = 'remind_' + key;
+        if (!REMIND_BEFORE[key] || now < at || now - at > REMIND_LATE * 60e3 || k[field] === stamp) continue;
+        fams ||= Object.fromEntries((await fsList(env, `businesses/${b.id}/families`)).map(f => [f.id, f]));
+        if (fams[k.familyId]?.muted) continue;
+        const mins = Math.round((start - now) / 60e3), when = key === 'day' ? 'Tomorrow' : mins >= 50 ? (Math.round(mins / 60) <= 1 ? 'In 1 hour' : `In ${Math.round(mins / 60)} hours`) : `In ${mins} minutes`;
+        await fsPatch(env, `businesses/${b.id}/bookings/${k.id}`, { [field]: stamp });   // mark first, so a slow send is never repeated
+        sent += await pushToUid(env, s.uid, { title: `${when}: ${fams[k.familyId]?.name || 'Sitting'} ⏰`, body: `${fmtT(k.start)}–${fmtT(k.end)}${k.note ? ' · ' + k.note : ''}`, url: APP_URL + '?tab=schedule&bk=' + encodeURIComponent(k.id) });
+      }
+    }
+  }
+  return sent;
+}
+
 async function weeklyReminder(env) {
+  if (new Date().getUTCMinutes() >= 15) return;   // the timer runs every 15 minutes; this one goes out once an hour at most
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   for (const b of await fsList(env, 'businesses')) {
     if (!b.tz) continue;
@@ -369,5 +412,5 @@ export default {
       return json(out, status, origin);
     } catch (e) { console.log(e.stack || e.message); return json({ error: e.message }, 500, origin); }
   },
-  async scheduled(event, env, ctx) { ctx.waitUntil(weeklyReminder(env)); }
+  async scheduled(event, env, ctx) { ctx.waitUntil(Promise.all([weeklyReminder(env), jobReminders(env)].map(p => p.catch(e => console.log(e.stack || e.message))))); }
 };

@@ -115,7 +115,13 @@ service cloud.firestore {
       match /members/{m} {
         allow read: if isAdmin(b) || (inBiz(b) && resource.data.uid == request.auth.uid) || isWatcherOf(b, m);
         allow create: if isAdmin(b) || newBizByMe(b);
-        allow update: if isAdmin(b) || (
+        allow update: if isAdmin(b)
+          // People can pick their own job reminders, and change nothing else about themselves.
+          || (inBiz(b) && resource.data.uid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['remind'])
+              && request.resource.data.remind is list && request.resource.data.remind.size() <= 3
+              && request.resource.data.remind.hasOnly(['day', '2h', '1h']))
+          || (
           resource.data.uid == null && request.resource.data.uid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'joinedEmail'])
           && getAfter(userPath()).data.memberId == m);

@@ -619,6 +619,21 @@ const themeNow = () => { try { return localStorage.getItem('lh.theme') || 'auto'
 const themeCard = () => `<div class="card"><div class="name">🌗 Appearance</div><div class="seg" style="margin-top:10px">${[['auto', 'Auto'], ['light', '☀️ Light'], ['dark', '🌙 Dark']]
   .map(([k, l]) => `<button data-act="setTheme" data-id="${k}" ${themeNow() === k ? 'aria-current="true"' : ''}>${l}</button>`).join('')}</div>
   <p class="sub" style="margin:8px 0 0">Auto matches your phone's Light/Dark setting. This only changes this phone.</p></div>`;
+// Job reminders: a notification before each booked job. Sitters pick their own (admins can set them in People).
+const REMIND = [['day', 'A day before'], ['2h', '2 hours before'], ['1h', '1 hour before']];
+function remindCard() {
+  if (!isSitter()) return '';
+  const on = myMember()?.remind || [];
+  return `<div class="card"><div class="name">⏰ Job reminders</div><p class="sub" style="margin:4px 0 10px">Get a notification before each job you're booked for. Tap to pick one or more.</p>
+    <div class="btnrow" style="flex-wrap:wrap;margin:0">${REMIND.map(([k, l]) => `<button class="btn small ${on.includes(k) ? 'primary' : 'soft'}" data-act="toggleRemind" data-id="${k}" aria-pressed="${on.includes(k)}" style="margin:0">${on.includes(k) ? '✓ ' : ''}${l}</button>`).join('')}</div>
+    ${on.length && !pushOn ? `<p class="hint" style="margin:8px 0 0">Reminders come as notifications, so turn those on too.</p>` : ''}</div>`;
+}
+async function toggleRemind(k) {
+  const m = myMember(); if (!m) return;
+  const cur = m.remind || [], remind = cur.includes(k) ? cur.filter(x => x !== k) : REMIND.map(([x]) => x).filter(x => x === k || cur.includes(x));
+  try { await store.commit([{ op:'update', path:`${B()}/members/${m.id}`, data: { remind } }]); m.remind = remind; render(); toast(remind.includes(k) ? 'Reminder on ⏰' : 'Reminder off'); }
+  catch (e) { alert(friendly(e) + (e?.code === 'permission-denied' ? '\n\n(Your admin may still need to publish the new database rules.)' : '')); }
+}
 function setTheme(t) {
   LS.setItem('lh.theme', t);
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
@@ -901,7 +916,7 @@ function viewAccount() {   // parent + sitter + sitter's parent
   if (isSitter() || isWatcher()) { const p = payout(st.profile.memberId);
     h += `<form class="form card" data-form="payout"><h2>💳 How you get paid</h2><p class="muted" style="margin:0">Parents see a button that opens your payment app with the amount filled in. Fill in the ones you use.</p>
       ${payoutFields(p)}${p.payTo ? `<p class="hint">Your pay is sent to <b>${esc(personName(p.payTo))}</b>. Ask your admin to change that.</p>` : ''}<p class="formmsg" role="alert"></p><button class="btn primary block">Save</button></form>`; }
-  return h + pushCard() + themeCard() + recordsCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
+  return h + pushCard() + remindCard() + themeCard() + recordsCard() + `<button class="btn block" data-act="signOut" style="margin-top:20px">Sign out</button><p class="hint center">Install: in Safari tap Share → Add to Home Screen.</p>`;
 }
 
 /* ---------- Schedule: a parent asks a sitter for a time; the sitter says yes, no, or suggests a change ----------
@@ -979,6 +994,7 @@ function viewSchedule() {
   const up = all.filter(b => b.status === 'accepted' && b.date >= today && !toLog.includes(b)).sort(bkByTime);
   if (toLog.length) h += `<h3>🕒 Add your hours</h3><p class="hint" style="margin:0 6px 6px">You were booked for these. Tap one to add the hours you worked (change the times if it ran longer or shorter).</p><div class="list">${toLog.map(bookingRow).join('')}</div>`;
   h += '<h3>📅 Coming up</h3>';
+  if (isSitter() && up.length && !(myMember()?.remind || []).length) h += `<p class="hint" style="margin:0 6px 8px">⏰ Want a reminder before each job? <button class="link" data-tab="account" style="padding:0">Set one up</button></p>`;
   if (!up.length) h += `<p class="muted" style="margin:0 6px">Nothing booked yet.${isSitter() ? ' When a family asks you to sit, it shows up here.' : isWatcher() ? '' : ' Tap Ask a sitter to request a time.'}</p>`;
   let day = null;
   for (const b of up) { if (b.date !== day) { h += `${day ? '</div>' : ''}<p class="sub" style="margin:12px 6px 4px;font-weight:800">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</p><div class="list">`; day = b.date; } h += bookingRow(b, true); }
@@ -1519,6 +1535,9 @@ function memberSheet(id, role, presetFid) {
     ${fams.length ? `<label style="margin:10px 0 4px">Get updates for these families</label>` + fams.map(f => `<label class="check" style="margin-top:6px"><input type="checkbox" name="follow_${f.id}" ${(m?.follow || []).includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('') : ''}
     <p class="hint" data-for="admin" ${role === 'admin' ? '' : 'hidden'}>Leave all families unticked to get updates for every family.</p>
     <p class="hint" data-for="sitter" ${role === "sitter" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
+    <div data-for="sitter" ${role === 'sitter' ? '' : 'hidden'}><label style="margin:10px 0 4px">⏰ Remind them before a booked job</label>
+      ${REMIND.map(([k, l]) => `<label class="check" style="margin-top:6px"><input type="checkbox" name="remind_${k}" ${(m?.remind || []).includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}
+      <p class="hint" style="margin-top:4px">They can change this themselves in Account.</p></div>
     <p class="hint" data-for="payer" ${role === "payer" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
     <p class="hint" data-for="watcher" ${role === "watcher" ? "" : "hidden"}>They also hear when anyone adds hours or is paid at the ticked families (without pay amounts).</p>
     ${m && !owner ? `<p class="hint">${m.uid ? (m.active ? 'Joined ✓' : 'Removed') : `Not joined yet. Invite code: <b>${esc(m.invite)}</b>`}</p>
@@ -1543,6 +1562,7 @@ function memberSheet(id, role, presetFid) {
       const watchIds = r === 'watcher' ? allSitters.filter(s => fd['watch_' + s.id]).map(s => s.id) : null;
       if (r === 'watcher' && !watchIds.length) { alert('Tick the sitter (or sitters) they are the parent of.'); return false; }
       const follow = fams.filter(f => fd['follow_' + f.id]).map(f => f.id), notifyOff = !fd.notify;
+      const remind = r === 'sitter' ? REMIND.map(([k]) => k).filter(k => fd['remind_' + k]) : [];
       const pOp = r === 'payer' ? null : payoutOp(mid, name, { venmo: fd.venmo, cashapp: fd.cashapp, zelle: fd.zelle, payTo: fd.payTo || null });
       if (pOp) ops.push(pOp);
       const afterSave = () => { if (pOp?.changed) notify('payout', pOp.path); };
@@ -1562,13 +1582,13 @@ function memberSheet(id, role, presetFid) {
         if (res?.error) { alert(res.error); return false; }
       }
       if (m) {
-        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds, follow, notifyOff } });
+        ops.push({ op:'update', path:`${B()}/members/${mid}`, data: { name, rate, kind, role: r, familyId: fid, email, watchIds, follow, notifyOff, remind } });
         if (m.uid && (r !== m.role || fid !== (m.familyId ?? null) || JSON.stringify(watchIds) !== JSON.stringify(m.watchIds ?? null))) ops.push({ op:'update', path:`users/${m.uid}`, data: { role: r, familyId: fid, watchIds } });
         if (!m.uid && m.invite) ops.push(...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, m.invite, m.email));
         await store.commit(ops); afterSave(); toast('Saved'); return;
       }
       const code = inviteCode();
-      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, follow, notifyOff, createdAt: Date.now() } },
+      ops.push({ op:'set', path:`${B()}/members/${mid}`, data: { name, role: r, rate, kind, email, uid: null, active: true, invite: code, familyId: fid, watchIds, follow, notifyOff, remind, createdAt: Date.now() } },
                ...inviteOps({ id: mid, name, role: r, kind, familyId: fid, email, watchIds }, code));
       await store.commit(ops); afterSave();
       return () => inviteSheet({ id: mid, name, role: r, kind, email, invite: code });
@@ -1699,6 +1719,7 @@ const ACT = {
   markRead() { st.actNewSince = Date.now(); markSeen(); render(); },
   newBooking(_, el) { requestSheet(null, { mid: el?.dataset.mid, fid: el?.dataset.fid }); },
   openBooking(id) { bookingSheet(id); },
+  toggleRemind(k) { toggleRemind(k); },
   openOffer(id) { const b = (st.bookings || []).filter(x => x.offerId === id).sort((a, c) => (a.status === 'cancelled') - (c.status === 'cancelled'))[0]; if (b) offerSheet(b); },
   tickAll() { const fid = sheetForm.elements.fid?.value; sheetForm.querySelectorAll(`[data-fam="${fid}"] input`).forEach(i => i.checked = true); syncNeed(); },
   pickMethod(v) { const i = sheetForm.elements.method; if (i) { i.value = v; i.setCustomValidity(''); } },
