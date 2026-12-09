@@ -1,5 +1,13 @@
 // Offline support: try the network first (so updates show up), fall back to the cached copy.
-const CACHE = 'littlehours-v25';
+// Unread count for the number on the Home Screen icon. The app sets it back to 0 when it's opened.
+const BADGE_CACHE = 'lh-badge', badgeKey = () => new URL('__badge', self.registration.scope).href;
+async function bumpBadge() {
+  const c = await caches.open(BADGE_CACHE), r = await c.match(badgeKey());
+  const n = (r ? (+(await r.text()) || 0) : 0) + 1;
+  await c.put(badgeKey(), new Response(String(n)));
+  if (self.navigator.setAppBadge) await self.navigator.setAppBadge(n);
+}
+const CACHE = 'littlehours-v26';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './config.js'];
 
 self.addEventListener('install', e => {
@@ -8,7 +16,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== BADGE_CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 
@@ -31,8 +39,7 @@ self.addEventListener('push', e => {
   try { m = e.data ? e.data.json() : {}; } catch { m = { body: e.data && e.data.text() }; }
   e.waitUntil(self.registration.showNotification(m.title || "Little Hours", {
     body: m.body || "", icon: "./icon-192.png", badge: "./icon-192.png", data: { url: m.url || "./" }
-  }).then(() => self.registration.getNotifications())
-    .then(list => self.navigator.setAppBadge && self.navigator.setAppBadge(list.length || 1))   // number on the Home Screen icon
+  }).then(bumpBadge)
     .catch(() => {}));
 });
 
