@@ -481,12 +481,27 @@ async function testPush() {
 }
 // Clear the number on the Home Screen icon when the app is opened.
 // Opening the app: reset the unread count to 0, clear the number, and clear this app's notifications from the list.
-const clearBadge = () => {
+const clearBadge = () => {   // used once Activity has been looked at
   try { navigator.clearAppBadge?.(); } catch {}
   try { caches.open('lh-badge').then(c => c.put(new URL('__badge', location.href).href, new Response('0'))).catch(() => {}); } catch {}
   navigator.serviceWorker?.ready.then(r => r.getNotifications()).then(ns => ns.forEach(x => x.close())).catch(() => {});
 };
-clearBadge(); document.addEventListener('visibilitychange', () => { if (!document.hidden) clearBadge(); });
+// Activity is the inbox: anything someone else did since you last looked at Activity is "new".
+// Seen time is kept on this phone. The Home Screen number follows the unread count and clears when you look at Activity.
+const seenKey = () => 'lh.seen.' + (st.user?.uid || '');
+const seenAt = () => { const v = +LS.getItem(seenKey()); if (v) return v; const now = Date.now(); LS.setItem(seenKey(), now); return now; };
+const isMine = x => !!x.actor && (x.actor === st.user?.uid || x.actor === myName());
+const unreadEvents = () => { const s = seenAt(); return activityEvents().filter(x => x.t > s && !isMine(x)); };
+let badgeNow = null;
+function syncBadge(count) {
+  if (count === badgeNow) return; badgeNow = count;
+  try { count ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.(); } catch {}
+  try { caches.open('lh-badge').then(c => c.put(new URL('__badge', location.href).href, new Response(String(count)))).catch(() => {}); } catch {}
+}
+function markSeen() {
+  LS.setItem(seenKey(), Date.now());
+  badgeNow = null; syncBadge(0); clearBadge();
+}
 const pushWhat = () => isWatcher() ? 'when your sitter adds hours or gets paid' : isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when a family asks you to sit or you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters answer your requests, add hours or reply to a payment';
 function pushCard() {
   if (!pushReady()) return '';
@@ -798,22 +813,22 @@ function activityEvents() {
   for (const e of [...st.entries, ...(st.deletedEntries || [])]) {
     const sub = `${fmtDate(parseDT(e.date), { weekday:'short', month:'short', day:'numeric' })} · ${fmtHM(e.start)} – ${fmtHM(e.end)} · ${money(entryAmt(e))}`;
     const sitterUid = member(e.memberId)?.uid, maker = e.createdBy && e.createdBy !== sitterUid ? by(e.createdBy) : null;
-    if (e.createdAt) ev.push({ t: e.createdAt, icon: '🕒', mid: e.memberId, fid: e.familyId,
+    if (e.createdAt) ev.push({ t: e.createdAt, icon: '🕒', mid: e.memberId, fid: e.familyId, actor: e.createdBy,
       title: `${who(e.memberId)} added ${fmtH(entryHours(e))} at ${famName(e.familyId)}`, sub: sub + (maker ? ` · added by ${maker}` : '') + (e.note ? ` · ${e.note}` : '') });
     const yours = `${isSitter() && e.memberId === me ? 'Your' : sitterName(e.memberId) + "'s"} hours at ${famName(e.familyId)}`;
     if (e.history?.length) e.history.forEach((x, i) => {
       const after = e.history[i + 1]?.from || e;
-      ev.push({ t: x.t, icon: '✏️', mid: e.memberId, fid: e.familyId, title: `${yours} were changed`,
+      ev.push({ t: x.t, icon: '✏️', mid: e.memberId, fid: e.familyId, actor: x.uid || x.by, title: `${yours} were changed`,
         sub: `Was ${span(x.from)} · ${money(entryAmt(x.from))} → now ${span(after)} · ${money(entryAmt(after))}${x.by ? ` · by ${x.by}` : ''}` });
     });
     else if (e.updatedAt && e.createdAt && e.updatedAt - e.createdAt > 60000) ev.push({ t: e.updatedAt, icon: '✏️', mid: e.memberId, fid: e.familyId, title: `${yours} were changed`, sub });
-    if (e.deleted) ev.push({ t: e.deletedAt, icon: '🗑️', mid: e.memberId, fid: e.familyId,
+    if (e.deleted) ev.push({ t: e.deletedAt, icon: '🗑️', mid: e.memberId, fid: e.familyId, actor: e.deletedUid || e.deletedBy,
       title: who(e.memberId) === "You" ? `You deleted hours at ${famName(e.familyId)}` : `${sitterName(e.memberId)}'s hours at ${famName(e.familyId)} were deleted`,
       sub: `${span(e)} · ${fmtH(entryHours(e))} · ${money(entryAmt(e))}${e.deletedBy ? ` · by ${e.deletedBy}` : ''}` });
   }
   for (const w of st.allWeeks || st.weeks) for (const l of w.log || []) {
     const wk = `Week of ${fmtDate(parseDT(w.weekKey), { month:'short', day:'numeric' })}`, f = famName(w.familyId);
-    const base = { t: l.t, mid: w.memberId, fid: w.familyId };
+    const base = { t: l.t, mid: w.memberId, fid: w.familyId, actor: l.by };
     if (l.a === 'paid') ev.push({ ...base, icon: '💸', title: `${f} paid ${whom(w.memberId)} ${money(l.amount ?? w.amount)}`, sub: wk + (l.to ? ` · sent to ${l.to}` : '') + (l.group ? ` · part of one ${money(l.group)} payment` : '') + (l.by ? ` · by ${l.by}` : '') + (l.note ? ` · ${l.note}` : '') });
     else if (l.a === 'accepted') ev.push({ ...base, icon: '✅', title: `${who(w.memberId)} confirmed the payment from ${f}`, sub: wk });
     else if (l.a === 'unpaid') ev.push({ ...base, icon: '⏪', title: `${f} undid the payment to ${whom(w.memberId)}${l.amount != null ? ' (' + money(l.amount) + ')' : ''}`, sub: wk + (l.by ? ` · by ${l.by}` : '') });
@@ -822,13 +837,13 @@ function activityEvents() {
   }
   for (const b of st.bookings || []) for (const l of b.log || []) {
     if (l.a === 'logged') continue;
-    ev.push({ t: l.t, icon: { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
+    ev.push({ t: l.t, actor: l.uid, icon: { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
       title: bkLogText(b, l), sub: `${fmtDate(parseDT(b.date))} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
   }
   const mine = new Set([me, ...(st.profile.watchIds || [])]);
   const relevant = id => isAdmin() || mine.has(id) || payout(id).payTo === me || isParent() && st.families.some(f => (f.sitterIds || []).some(s => s === id || receiverOf(s) === id));
   for (const [id, p] of Object.entries(st.payouts || {})) if (relevant(id)) for (const x of p.history || [])
-    ev.push({ t: x.t, icon: '💳', mid: id, title: `${id === me ? 'Your' : (p.name || personName(id)) + "'s"} payment details changed`, sub: x.change + (x.by ? ` · by ${x.by}` : '') });
+    ev.push({ t: x.t, icon: '💳', mid: id, actor: x.by, title: `${id === me ? 'Your' : (p.name || personName(id)) + "'s"} payment details changed`, sub: x.change + (x.by ? ` · by ${x.by}` : '') });
   return ev.filter(x => x.t).sort((a, b) => b.t - a.t);
 }
 function viewActivity() {
@@ -841,13 +856,15 @@ function viewActivity() {
     if (st.actMid) ev = ev.filter(x => x.mid === st.actMid);
   }
   if (!ev.length) return h + empty('🌱', 'Nothing yet', 'Hours added and payments will show up here.');
+  const since = st.actNewSince, isNew = x => since != null && x.t > since && !isMine(x), nNew = ev.filter(isNew).length;
+  if (nNew) h += `<div class="flex" style="margin:4px 6px 0"><b class="grow">${nNew} new</b><button class="link" data-act="markRead">Mark all read</button></div>`;
   const dayOf = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return +d; }, today = dayOf(Date.now());
   const label = d => d === today ? 'Today' : d === today - 864e5 ? 'Yesterday' : fmtDate(new Date(d), { weekday:'long', month:'short', day:'numeric' });
   let last = null;
   for (const x of ev.slice(0, 150)) {
     const d = dayOf(x.t);
     if (d !== last) { h += (last === null ? '' : '</div>') + `<h3>${label(d)}</h3><div class="list">`; last = d; }
-    h += `<div class="row"><div style="font-size:22px;width:30px;text-align:center">${x.icon}</div><div class="grow"><div class="name">${esc(x.title)}</div><div class="sub">${esc(x.sub)}</div></div>
+    h += `<div class="row"${isNew(x) ? ' style="box-shadow:inset 4px 0 0 var(--accent);background:var(--accent-2)"' : ''}><div style="font-size:22px;width:30px;text-align:center">${x.icon}</div><div class="grow"><div class="name">${isNew(x) ? '<span class="badge info" style="margin-right:6px">New</span>' : ''}${esc(x.title)}</div><div class="sub">${esc(x.sub)}</div></div>
       <div class="sub right">${new Date(x.t).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' })}</div></div>`;
   }
   return h + '</div>';
@@ -1073,7 +1090,7 @@ function viewSettings() {   // admin
 const VIEWS = { schedule: viewSchedule, activity: viewActivity, watch: viewWatch, overview: viewOverview, families: viewFamilies, people: viewPeople, settings: viewSettings, hours: viewHours, history: viewHistory, account: viewAccount };
 let lastTabsSig = '';
 function render() {
-  let html, title = 'Little Hours', tabs = [];
+  let html, title = 'Little Hours', tabs = [], nA = 0;
   const p = st.profile;
   const ready = p && st.biz && st.got.members && st.got.families;
   if (!store || p === undefined || (p && !ready)) html = '<p class="center muted" style="margin-top:40px">Loading…</p>';
@@ -1084,15 +1101,19 @@ function render() {
     if (!tabs.some(t => t[0] === st.tab)) st.tab = tabs[0][0];
     title = tabs.find(t => t[0] === st.tab)[1];
     if (isParent() && st.tab === 'overview' && st.families[0]) title = st.families[0].name;
+  if (p && st.biz && tabs.length) {
+    if (st.tab === 'activity') { if (st.actNewSince == null) { st.actNewSince = seenAt(); markSeen(); } else if (unreadEvents().length) markSeen(); }
+    else { st.actNewSince = null; nA = unreadEvents().length; if (nA) syncBadge(nA); }
+  }
     html = (st.tab === tabs[0][0] ? pushNudge() : '') + VIEWS[st.tab]();
   }
   $('#title').textContent = title;
   $('#biz').textContent = p && st.biz ? st.biz.name : '';
   const nB = p && st.biz ? needsMe().length : 0;
-  const sig = tabs.map(t => t[0]).join() + '|' + st.tab + '|' + nB;
+  const sig = tabs.map(t => t[0]).join() + '|' + st.tab + '|' + nB + '|' + nA;
   if (sig !== lastTabsSig) {
     lastTabsSig = sig;
-    $('#tabs').innerHTML = tabs.map(([k, l, i]) => `<button data-tab="${k}" ${k === st.tab ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICON[i]}</svg>${l}${k === 'schedule' && nB ? `<span class="dot">${nB}</span>` : ''}</button>`).join('');
+    $('#tabs').innerHTML = tabs.map(([k, l, i]) => `<button data-tab="${k}" ${k === st.tab ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICON[i]}</svg>${l}${k === 'schedule' && nB ? `<span class="dot">${nB}</span>` : k === 'activity' && nA ? `<span class="dot">${nA > 99 ? '99+' : nA}</span>` : ''}</button>`).join('');
   }
   const a = document.activeElement;   // don't wipe the settings form while someone is typing in it
   if (a?.form?.dataset.form === 'biz' && /INPUT|SELECT/.test(a.tagName)) return;
@@ -1558,6 +1579,7 @@ const ACT = {
   downloadRecords() { downloadRecords(); },
   setTheme(t) { setTheme(t); },
   clearTest() { clearTest(); },
+  markRead() { st.actNewSince = Date.now(); markSeen(); render(); },
   newBooking(_, el) { requestSheet(null, { mid: el?.dataset.mid, fid: el?.dataset.fid }); },
   openBooking(id) { bookingSheet(id); },
   pickMethod(v) { const i = sheetForm.elements.method; if (i) { i.value = v; i.setCustomValidity(''); } },
