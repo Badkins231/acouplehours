@@ -314,7 +314,7 @@ async function bookingChanged(env, uid, me, B, path) {
   else if (step.a === 'accepted') jobs = [[you, m(`${fName} OK'd your time ✅`, `You're booked: ${when}`)], [[...watchers, ...admins], m(`${sName} is booked with ${fName} ✅`, when)]];
   else if (step.a === 'countered') {
     const r = b.reply || {};
-    jobs = [[family, m(`${sName} suggested a different time 💬`, `${fmtDay(b.date)} · can do ${fmtT(r.start)}–${fmtT(r.end)} (you asked ${fmtT(b.start)}–${fmtT(b.end)})${note}. Tap to answer.`)],
+    jobs = [[family, m(`${sName} suggested a different time 💬`, `${fmtDay(b.date)} · can do ${r.date && r.date !== b.date ? fmtDay(r.date) + " " : ""}${fmtT(r.start)}–${fmtT(r.end)} (you asked ${fmtT(b.start)}–${fmtT(b.end)})${note}. Tap to answer.`)],
             [watchers, m(`${sName} suggested a different time to ${fName} 💬`, fmtDay(b.date))]];
   } else if (step.a === 'declined') jobs = [[family, m(`${sName} can't make it ❌`, `${when}${note}`)], [watchers, m(`${sName} said no to ${fName}`, when)]];
   else if (step.a === 'cancelled') jobs = bySitter

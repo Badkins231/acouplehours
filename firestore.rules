@@ -179,7 +179,7 @@ service cloud.firestore {
             || (isSitter(b, resource.data.memberId)
                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'respondedAt', 'updatedAt', 'log', 'entryId'])
                 && ((resource.data.status == 'requested' && request.resource.data.status in ['accepted', 'declined', 'countered'])
-                    || (resource.data.status == 'accepted' && request.resource.data.status in ['accepted', 'cancelled']))));
+                    || (resource.data.status == 'accepted' && request.resource.data.status in ['accepted', 'cancelled', 'countered']))));
         allow delete: if isAdmin(b) && practice(b);
       }
     }

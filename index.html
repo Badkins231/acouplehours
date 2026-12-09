@@ -893,6 +893,8 @@ const bkSpan = b => `${fmtHM(b.start)} – ${fmtHM(b.end)}`;
 const bkDay = date => date === dIn(Date.now()) ? 'Today' : date === dIn(addDays(Date.now(), 1)) ? 'Tomorrow' : fmtDate(parseDT(date));
 const bkMins = b => { const s = toMin(b.start); let e = toMin(b.end); if (e <= s) e += 1440; return [s, e]; };
 const bkOverlap = (a, b) => { if (a.date !== b.date) return false; const [s1, e1] = bkMins(a), [s2, e2] = bkMins(b); return s1 < e2 && s2 < e1; };
+const bkStarted = b => Date.now() >= parseDT(b.date, b.start);
+const bkReplyWhen = (b, r) => `${r.date && r.date !== b.date ? bkDay(r.date) + ' ' : ''}${bkSpan(r)}`;
 const bkByTime = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start);
 const familySide = b => isAdmin() || (isParent() && st.profile.familyId === b.familyId);
 const sitterSide = b => isSitter() && b.memberId === st.profile.memberId;
@@ -909,7 +911,7 @@ function bkLogText(b, l) {
 function bookingRow(b, noDay) {
   const s = (sitterSide(b) && b.status === 'requested') || (familySide(b) && b.status === 'countered') ? { t: 'Please answer', c: 'warn' } : (BK[b.status] || BK.requested);
   const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
-  const when = b.status === 'countered' && b.reply ? `${bkSpan(b)} → can do ${bkSpan(b.reply)}` : bkSpan(b);
+  const when = b.status === 'countered' && b.reply ? `${bkSpan(b)} → can do ${bkReplyWhen(b, b.reply)}` : bkSpan(b);
   return `<button class="row" data-act="openBooking" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
     <div class="sub">${noDay ? "" : esc(bkDay(b.date)) + " · "}${esc(when)}</div>${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
 }
@@ -929,37 +931,37 @@ function viewSchedule() {
   if (need.length) h += `<h3>👋 Needs your answer</h3><div class="list">${need.map(bookingRow).join('')}</div>`;
   const waiting = all.filter(b => b.date >= today && !need.includes(b) && ['requested', 'countered'].includes(b.status)).sort(bkByTime);
   if (waiting.length) h += `<h3>⏳ Waiting for an answer</h3><div class="list">${waiting.map(bookingRow).join('')}</div>`;
-  const up = all.filter(b => b.status === 'accepted' && b.date >= today).sort(bkByTime);
+  const since = dIn(addDays(Date.now(), -21));
+  const toLog = isSitter() ? all.filter(b => sitterSide(b) && b.status === 'accepted' && bkStarted(b) && b.date >= since && !b.entryId).sort(bkByTime) : [];
+  const up = all.filter(b => b.status === 'accepted' && b.date >= today && !toLog.includes(b)).sort(bkByTime);
+  if (toLog.length) h += `<h3>🕒 Add your hours</h3><p class="hint" style="margin:0 6px 6px">You were booked for these. Tap one to add the hours you worked (change the times if it ran longer or shorter).</p><div class="list">${toLog.map(bookingRow).join('')}</div>`;
   h += '<h3>📅 Coming up</h3>';
   if (!up.length) h += `<p class="muted" style="margin:0 6px">Nothing booked yet.${isSitter() ? ' When a family asks you to sit, it shows up here.' : isWatcher() ? '' : ' Tap Ask a sitter to request a time.'}</p>`;
   let day = null;
   for (const b of up) { if (b.date !== day) { h += `${day ? '</div>' : ''}<p class="sub" style="margin:12px 6px 4px;font-weight:800">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</p><div class="list">`; day = b.date; } h += bookingRow(b, true); }
   if (day) h += '</div>';
-  const since = dIn(addDays(Date.now(), -21));
-  const toLog = isSitter() ? all.filter(b => sitterSide(b) && b.status === 'accepted' && b.date < today && b.date >= since && !b.entryId).sort(bkByTime) : [];
-  if (toLog.length) h += `<h3>🕒 Add your hours</h3><p class="hint" style="margin:0 6px 6px">You were booked for these. Tap one to add the hours you worked.</p><div class="list">${toLog.map(bookingRow).join('')}</div>`;
   const past = all.filter(b => !toLog.includes(b) && ((b.date < today && b.date >= since) || (b.date >= today && ['declined', 'cancelled'].includes(b.status)))).sort((a, b) => bkByTime(b, a));
   if (past.length) h += `<h3>Earlier & cancelled</h3><div class="list">${past.slice(0, 30).map(bookingRow).join('')}</div>`;
   return h;
 }
 function bookingSheet(id) {
   const b = (st.bookings || []).find(x => x.id === id); if (!b) return;
-  const s = BK[b.status] || BK.requested, mine = sitterSide(b), fam = familySide(b), future = b.date >= dIn(Date.now());
+  const s = BK[b.status] || BK.requested, mine = sitterSide(b), fam = familySide(b), future = !bkStarted(b);
   const clash = mine ? (st.bookings || []).filter(x => x.id !== b.id && x.status === 'accepted' && x.memberId === b.memberId && bkOverlap(x, b)) : [];
   const btn = (v, label, cls = '') => `<button class="btn ${cls} block" value="${v}" formnovalidate>${label}</button>`;
   const lastNote = [...(b.log || [])].reverse().find(l => ['declined', 'cancelled'].includes(l.a))?.note;
   let acts = '';
   if (mine && b.status === 'requested' && future) acts += btn('yes', '✅ Yes, I can', 'primary') + btn('but', '💬 Yes, but… (other times or a note)', 'soft') + btn('no', "❌ Can't make it");
-  if (mine && b.status === 'accepted' && future) acts += btn('drop', "Can't make it anymore");
+  if (mine && b.status === 'accepted' && future) acts += btn('but', '💬 Suggest a change (day, times or a note)', 'soft') + btn('drop', "Can't make it anymore");
   if (mine && b.status === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
-  if (fam && b.status === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkSpan(b.reply)} works`, 'primary');
+  if (fam && b.status === 'countered' && future && b.reply) acts += btn('ok', `✅ OK, ${bkReplyWhen(b, b.reply)} works`, 'primary');
   if (fam && ['requested', 'countered', 'accepted'].includes(b.status) && future) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', b.status === 'accepted' ? 'Cancel booking' : 'Cancel request');
   openSheet(`<h2>${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} 📅</h2>
     <p class="sub" style="margin:0">${isSitter() ? '' : esc(famName(b.familyId)) + ' · '}<span class="badge ${s.c}">${s.t}</span></p>
     <div class="card" style="margin:12px 0"><div class="name">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</div>
       <div class="sub" style="font-size:16px">${esc(bkSpan(b))} · ${fmtH(entryHours(b))}</div>
       ${b.note ? `<div class="sub" style="margin-top:4px">📝 ${esc(b.note)}</div>` : ''}
-      ${b.status === 'countered' && b.reply ? `<div class="name" style="margin-top:10px">💬 ${esc(sitterSide(b) ? 'You' : sitterName(b.memberId))} can do ${esc(bkSpan(b.reply))}</div>${b.reply.note ? `<div class="sub">"${esc(b.reply.note)}"</div>` : ''}` : ''}
+      ${b.status === 'countered' && b.reply ? `<div class="name" style="margin-top:10px">💬 ${esc(sitterSide(b) ? 'You' : sitterName(b.memberId))} can do ${esc(bkReplyWhen(b, b.reply))}</div>${b.reply.note ? `<div class="sub">"${esc(b.reply.note)}"</div>` : ''}` : ''}
       ${['declined', 'cancelled'].includes(b.status) && lastNote ? `<div class="sub" style="margin-top:8px">"${esc(lastNote)}"</div>` : ''}</div>
     ${clash.length ? `<p class="formmsg" style="display:block">⚠️ You're already booked then: ${esc(clash.map(x => famName(x.familyId) + ' ' + bkSpan(x)).join(', '))}</p>` : ''}
     ${acts}
@@ -971,7 +973,7 @@ function bookingSheet(id) {
     drop: () => () => replySheet(b, 'cancelled'),
     cancelBk: () => () => replySheet(b, 'cancelled'),
     log: () => () => entrySheet(null, b.memberId, b.familyId, { date: b.date, start: b.start, end: b.end, bid: b.id }),
-    ok: () => bkUpdate(b, { status: 'accepted', start: b.reply.start, end: b.reply.end }, 'accepted', { start: b.reply.start, end: b.reply.end }, 'Booked! 🎉'),
+    ok: () => bkUpdate(b, { status: 'accepted', date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'accepted', { date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'Booked! 🎉'),
     change: () => () => requestSheet(b)
   }, 'bookingView');
 }
@@ -984,7 +986,8 @@ async function bkUpdate(b, data, a, extra, msg) {
 function replySheet(b, status) {
   const counter = status === 'countered', title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : '🚫 Cancel';
   openSheet(`<h2>${title}</h2><p class="sub" style="margin:0">${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} · ${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</p>
-    ${counter ? `<p class="hint">Change the times to what works for you, and/or add a note.</p>
+    ${counter ? `<p class="hint">Change the day or times to what works for you, and/or add a note.</p>
+      <label>Day<input type="date" name="date" required value="${b.date}"></label>
       <div class="two"><label>I can start<input type="time" name="start" required value="${b.start}"></label><label>I can stay until<input type="time" name="end" required value="${b.end}"></label></div>` : ''}
     <label>Note${counter ? '' : ' (optional)'}<input name="note" maxlength="200" autocomplete="off" placeholder="${counter ? 'e.g. I have practice until 6:30' : status === 'declined' ? 'e.g. Sorry, I have a game that night' : 'e.g. Plans changed'}"></label>
     ${sheetActions({ save: counter || status === 'declined' ? 'Send' : 'Cancel it' })}`, {
@@ -992,9 +995,11 @@ function replySheet(b, status) {
       const note = (fd.note || '').trim().slice(0, 200);
       if (!counter) return bkUpdate(b, { status, respondedAt: Date.now() }, status, note ? { note } : {}, status === 'declined' ? 'Sent' : 'Cancelled');
       if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
-      if (fd.start === b.start && fd.end === b.end && !note) { alert('Change a time or add a note.'); return false; }
-      if (fd.start === b.start && fd.end === b.end) return bkUpdate(b, { status: 'accepted', reply: null, respondedAt: Date.now() }, 'accepted', { note }, 'Booked! 🎉');   // just a note: that's a yes
-      return bkUpdate(b, { status, reply: { start: fd.start, end: fd.end, note }, respondedAt: Date.now() }, 'countered', { start: fd.start, end: fd.end, note }, 'Sent 💬');
+      const same = fd.date === b.date && fd.start === b.start && fd.end === b.end;
+      if (same && !note) { alert('Change the day, a time, or add a note.'); return false; }
+      if (same && b.status === 'accepted') return bkUpdate(b, { status: 'accepted', respondedAt: Date.now() }, 'accepted', { note }, 'Note sent 💬');
+      if (same) return bkUpdate(b, { status: 'accepted', reply: null, respondedAt: Date.now() }, 'accepted', { note }, 'Booked! 🎉');   // just a note: that's a yes
+      return bkUpdate(b, { status, reply: { date: fd.date, start: fd.start, end: fd.end, note }, respondedAt: Date.now() }, 'countered', { date: fd.date, start: fd.start, end: fd.end, note }, 'Sent 💬');
     }
   }, 'bookingReply');
 }
