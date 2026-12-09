@@ -142,7 +142,8 @@ div.row{cursor:default}
 .formmsg:empty{display:none}
 .formmsg.ok{color:var(--mint)}
 [hidden]{display:none!important}
-dialog{border:0;padding:0;width:100%;max-width:640px;margin:auto auto 0;border-radius:28px 28px 0 0;background:var(--bg);color:var(--text);max-height:92vh}
+dialog{border:0;padding:0;width:100%;max-width:640px;margin:auto auto 0;border-radius:28px 28px 0 0;background:var(--bg);color:var(--text);max-height:92vh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.sheetx{position:sticky;top:0;float:right;z-index:3;width:38px;height:38px;margin:-8px -6px 0 10px;border:0;border-radius:50%;background:var(--line);color:var(--muted);font-size:17px;font-weight:800;cursor:pointer}
 dialog::backdrop{background:rgba(30,20,60,.45)}
 #sheetForm{padding:22px 20px calc(24px + env(safe-area-inset-bottom))}
 #toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);background:#2b2340;color:#fff;padding:12px 18px;border-radius:999px;font-size:15px;font-weight:600;opacity:0;pointer-events:none;transition:.25s;max-width:90vw;text-align:center;z-index:20}
@@ -1014,7 +1015,9 @@ const bkStep = (b, a, extra = {}) => [...(b?.log || []), { t: Date.now(), by: my
 /* Repeating bookings: one booking per day, sharing a seriesId and a summary: series { days: [0-6], every: 1|2, from, until, count }.
    Each day can still be changed or cancelled on its own; the series screen acts on every upcoming day at once. */
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const SERIES_MAX = 120;   // days in one repeating request (about 6 months of twice a week)
+const SERIES_MAX = 120;   // days in one repeating request
+const SERIES_SPAN = 183;  // and at most about 6 months from the first day
+const seriesEnd = from => dIn(addDays(parseDT(from), SERIES_SPAN));
 const joinAnd = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' & ' + a[a.length - 1];
 const seriesTxt = s => s ? `${s.every === 2 ? 'Every other' : 'Every'} ${joinAnd(s.days.map(d => DOW[d]))}` : '';
 const seriesOf = b => b?.seriesId ? (st.bookings || []).filter(x => x.seriesId === b.seriesId).sort(bkByTime) : b ? [b] : [];
@@ -1270,12 +1273,13 @@ function offerSheet(b) {
     { ...h, change: () => () => requestSheet(b), cancelAll: () => () => replySheet(b, 'cancelled', true) }, 'offerView');
 }
 // A repeating booking: every day of it, and actions for all upcoming days at once.
-function seriesSheet(b) {
+function seriesSheet(b, showAll = false) {
   const all = seriesOf(b), today = dIn(Date.now()), up = all.filter(x => x.date >= today), past = all.length - up.length;
   const mine = sitterSide(b), fam = familySide(b), h = {};
   const ask = up.filter(x => x.status === 'requested'), booked = up.filter(x => x.status === 'accepted'), live = up.filter(x => ['requested', 'countered', 'accepted'].includes(x.status));
   const off = up.length - live.length, btn = (v, label, cls = '') => `<button class="btn ${cls} block" value="${v}" formnovalidate>${label}</button>`;
-  const rows = up.map(x => { h['bk_' + x.id] = () => () => bookingSheet(x.id); const s = BK[bkS(x)] || BK.requested;
+  const SHOW = 10, more = showAll ? 0 : Math.max(0, up.length - SHOW);
+  const rows = (more ? up.slice(0, SHOW) : up).map(x => { h['bk_' + x.id] = () => () => bookingSheet(x.id); const s = BK[bkS(x)] || BK.requested;
     return `<button class="row" value="bk_${x.id}" formnovalidate style="width:100%"><div class="grow"><div class="name">${esc(fmtDate(parseDT(x.date)))}</div><div class="sub">${esc(bkSpan(x))}${x.note && x.note !== b.note ? ' · 📝 ' + esc(x.note) : ''}</div></div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`; }).join('');
   let acts = '';
   if (mine && ask.length) acts += btn('sYes', `✅ Yes to all ${ask.length} days`, 'primary') + (ask.length > 1 ? btn('sPick', '☑️ Pick the days I can do', 'soft') : '') + btn('sNo', `❌ Can't do ${ask.length > 1 ? 'these' : 'it'}`);
@@ -1288,8 +1292,10 @@ function seriesSheet(b) {
       <div class="sub">${[booked.length && `${booked.length} booked`, ask.length && `${ask.length} waiting for an answer`, up.filter(x => x.status === 'countered').length && `${up.filter(x => x.status === 'countered').length} with other times suggested`, off && `${off} off`].filter(Boolean).join(' · ') || 'No upcoming days'}${past ? ` · ${past} already passed` : ''}</div></div>
     ${acts}
     ${up.length ? `<h3 style="margin-left:0">Upcoming days</h3><div class="list">${rows}</div>` : ''}
+    ${more ? `<button class="btn soft block" value="sAll" formnovalidate>Show all ${up.length} days</button>` : ''}
     <div class="actions"><button class="btn" value="cancel" formnovalidate>Close</button></div>`, {
     ...h,
+    sAll: () => () => seriesSheet(b, true),
     async sYes() { await seriesWrite(ask, { status: 'accepted', reply: null, respondedAt: Date.now() }, 'accepted', { of: ask.length }); toast(`Booked ${ask.length} days! 🎉`); },
     sPick: () => () => seriesPickSheet(b, ask),
     sNo: () => () => replySheet(b, 'declined', false, ask),
@@ -1394,8 +1400,10 @@ function syncRepeat(t) {
   // Starting to repeat (or changing the first day): tick that day's weekday if nothing is ticked yet.
   if ((t?.name === 'rep' || t?.name === 'date') && f.date.value && !DOW.some((_, i) => f['rd_' + i].checked)) f['rd_' + new Date(parseDT(f.date.value)).getDay()].checked = true;
   if (!f.until.value && f.date.value) f.until.value = dIn(addDays(parseDT(f.date.value), 56));
+  if (f.date.value) { f.until.min = f.date.value; f.until.max = seriesEnd(f.date.value); }   // the iPhone date picker won't go past 6 months
   const fd = Object.fromEntries(new FormData(sheetForm)), p = repeatPlan(fd), out = sheetForm.querySelector('[data-repcount]');
   out.textContent = !p.days.length ? 'Pick at least one day.' : fd.until < fd.date ? 'Until has to be after the first day.'
+    : fd.until > seriesEnd(fd.date) ? `That's more than 6 months. Pick an Until date by ${fmtDate(parseDT(seriesEnd(fd.date)))}. You can set up another repeat later.`
     : p.dates.length > SERIES_MAX ? `That's more than ${SERIES_MAX} days. Pick an earlier Until date.`
     : `${p.dates.length} day${p.dates.length === 1 ? '' : 's'}: ${seriesTxt(p)}, ${fmtDate(parseDT(p.dates[0] || fd.date))} to ${fmtDate(parseDT(p.dates[p.dates.length - 1] || fd.until))}`;
 }
@@ -1445,6 +1453,7 @@ function requestSheet(b, pre = {}) {
       if (rep) {
         if (!rep.days.length) { alert('Pick at least one day for it to repeat on.'); return false; }
         if (!rep.dates.length) { alert('No days fall between the first day and Until. Check the dates.'); return false; }
+        if (fd.until > seriesEnd(fd.date)) { alert(`Repeats can go up to 6 months. Pick an Until date by ${fmtDate(parseDT(seriesEnd(fd.date)))} (you can set up another repeat later).`); return false; }
         if (rep.dates.length > SERIES_MAX) { alert(`That's more than ${SERIES_MAX} days. Pick an earlier Until date (you can always add more later).`); return false; }
         const series = { days: rep.days, every: rep.every, from: rep.dates[0], until: rep.dates[rep.dates.length - 1], count: rep.dates.length }, ops = [], first = [];
         for (const mid of mids) {
@@ -1564,7 +1573,10 @@ function render() {
 /* ---------- bottom sheets ---------- */
 const sheet = $('#sheet'), sheetForm = $('#sheetForm');
 let sheetHandlers = {};
-function openSheet(html, handlers, kind = '') { sheetForm.innerHTML = html; sheetForm.dataset.kind = kind; sheetHandlers = handlers; sheet.showModal();
+// Every sheet gets a ✕ that stays at the top while scrolling, and tapping the dimmed area above it closes it too.
+// (type="button" so pressing Return in a box still saves instead of closing.)
+sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest?.('.sheetx')) sheet.close(); });
+function openSheet(html, handlers, kind = '') { sheetForm.innerHTML = `<button type="button" class="sheetx" aria-label="Close">✕</button>` + html; sheetForm.dataset.kind = kind; sheetHandlers = handlers; sheet.showModal(); sheet.scrollTop = 0;
   if (document.activeElement?.matches('input, textarea, select')) document.activeElement.blur(); }   // don't pop the keyboard up until someone taps a box
 sheetForm.addEventListener('submit', async e => {
   e.preventDefault();
