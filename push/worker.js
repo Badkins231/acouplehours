@@ -304,7 +304,11 @@ async function bookingChanged(env, uid, me, B, path) {
   const admins = members.filter(m => m.role === 'admin' && (!m.follow || !m.follow.length || m.follow.includes(b.familyId)));
   const watchers = members.filter(m => m.role === 'watcher' && (m.watchIds || []).includes(b.memberId));
   const family = [...parents, ...admins], you = [sitter].filter(Boolean);
-  const when = `${fmtDay(b.date)} · ${fmtT(b.start)}–${fmtT(b.end)}`, note = step.note ? ` · "${step.note}"` : '';
+  // A repeating booking sends one message for all the days the step covered (step.series = how many).
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], s = b.series, many = s && step.series > 1;
+  const sDays = s ? (d => d.length < 2 ? d.join('') : d.slice(0, -1).join(', ') + ' & ' + d[d.length - 1])((s.days || []).map(i => DOW[i])) : '';
+  const when = many ? `${s.every === 2 ? 'Every other' : 'Every'} ${sDays} · ${fmtT(b.start)}–${fmtT(b.end)} · ${step.of && step.of !== step.series ? `${step.series} of ${step.of}` : step.series} days from ${fmtDay(b.date)}`
+    : `${fmtDay(b.date)} · ${fmtT(b.start)}–${fmtT(b.end)}`, note = step.note ? ` · "${step.note}"` : '';
   const bkId = path.split('/').pop();   // tapping the notification opens this booking
   const m = (title, text, open = true) => ({ title, body: text, url: APP_URL + '?tab=schedule' + (open ? '&bk=' + encodeURIComponent(bkId) : '') });
   let jobs;
@@ -319,7 +323,7 @@ async function bookingChanged(env, uid, me, B, path) {
   };
   const tally = offer ? ` (${filled.length} of ${offer.need} filled)` : '';
   if (step.a === 'requested' || step.a === 'changed')
-    jobs = [[you, m(step.a === 'changed' ? `${fName} changed their request 📅` : `${fName} asked you to sit 📅`, `${when}${b.note ? ' · ' + b.note : ''}${step.a === 'requested' ? spots : ''}. Tap to answer.`)],
+    jobs = [[you, m(step.a === 'changed' ? `${fName} changed their request 📅` : many ? `${fName} asked you to sit, repeating 🔁` : `${fName} asked you to sit 📅`, `${when}${b.note ? ' · ' + b.note : ''}${step.a === 'requested' ? spots : ''}. Tap to answer.`)],
             [[...watchers, ...admins], m(`${fName} asked ${sName} to sit 📅`, when)]];
   else if (step.a === 'accepted' && bySitter) jobs = [[[...family, ...watchers], m(`${sName} said yes ✅`, `${fName} · ${when}${note}${tally}`)]];
   else if (step.a === 'accepted') jobs = [[you, m(`${fName} OK'd your time ✅`, `You're booked: ${when}`)], [[...watchers, ...admins], m(`${sName} is booked with ${fName} ✅`, when)]];

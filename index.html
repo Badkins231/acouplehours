@@ -87,6 +87,15 @@ div.row{cursor:default}
 .badge.info{background:var(--sky-2);color:var(--sky)}
 .badge.bad{background:var(--danger-2);color:var(--danger)}
 .badge.warn{background:var(--sun-2);color:var(--sun)}
+.wkday{display:flex;gap:12px;align-items:flex-start;padding:8px 2px;border-top:1px solid var(--line)}
+.wkday .d{width:38px;flex:none;text-align:center;font-size:12px;font-weight:800;color:var(--muted);line-height:1.15}
+.wkday .d b{display:block;font-size:18px;color:var(--text)}
+.wkday.today .d,.wkday.today .d b{color:var(--accent)}
+.wkday .chips{flex:1;display:flex;flex-wrap:wrap;gap:6px;min-height:26px;align-items:center}
+.wkchip{border:0;border-radius:12px;padding:5px 10px;font-size:13px;font-weight:700;cursor:pointer;text-align:left;line-height:1.25}
+.wkchip.ok{background:var(--mint-2);color:var(--mint)}
+.wkchip.warn{background:var(--sun-2);color:var(--sun)}
+.wkchip.info{background:var(--sky-2);color:var(--sky)}
 .tabs button{position:relative}
 .tabs .dot{position:absolute;top:1px;left:calc(50% + 6px);min-width:17px;height:17px;line-height:17px;padding:0 4px;border-radius:999px;background:var(--pink);color:#fff;font-size:10px;font-weight:800}
 .note{font-size:14px;padding:10px 12px;border-radius:14px;margin-top:10px}
@@ -889,7 +898,7 @@ function activityEvents() {
     else if (l.a === 'disputed') ev.push({ ...base, icon: '↩️', title: `${who(w.memberId)} sent back the payment from ${f}`, sub: wk + (l.note ? ` · "${l.note}"` : '') });
   }
   // An open request sent to several sitters: show the family's own group steps once, not once per sitter.
-  const gKey = (b, l) => b.offerId && !isSitter() && ['requested', 'changed', 'cancelled'].includes(l.a) && l.uid !== member(b.memberId)?.uid ? `${b.offerId}|${l.a}|${l.uid}|${Math.round(l.t / 3000)}` : null;
+  const gKey = (b, l) => b.seriesId && l.series > 1 ? `${b.seriesId}|${l.a}|${l.uid}|${Math.round(l.t / 3000)}` : b.offerId && !isSitter() && ['requested', 'changed', 'cancelled'].includes(l.a) && l.uid !== member(b.memberId)?.uid ? `${b.offerId}|${l.a}|${l.uid}|${Math.round(l.t / 3000)}` : null;
   const gCount = {}, grpSeen = new Set();
   for (const b of st.bookings || []) for (const l of b.log || []) { const k = gKey(b, l); if (k) gCount[k] = (gCount[k] || 0) + 1; }
   for (const b of st.bookings || []) for (const l of b.log || []) {
@@ -899,6 +908,11 @@ function activityEvents() {
     if (k && gCount[k] > 1) {
       if (grpSeen.has(k)) continue; grpSeen.add(k);
       const n = groupOf(b).length, o = offerOf(b), who = l.uid === st.user.uid ? 'You' : (l.by || 'Someone');
+      if (b.seriesId && l.series > 1) {
+        ev.push({ t: l.t, actor: l.uid, icon: { requested: '🔁', changed: '🔁', accepted: '✅', declined: '❌', cancelled: '🚫' }[l.a] || '🔁', mid: b.memberId, fid: b.familyId,
+          title, sub: `${seriesTxt(b.series)} · ${bkSpan(l.start ? l : b)}${isSitter() ? '' : ' · ' + famName(b.familyId)}` });
+        continue;
+      }
       if (!isWatcher()) title = { requested: `${who} asked ${n} sitters to sit for ${famName(b.familyId)}${o ? ' · ' + needTxt(o) : ''}`, changed: `${who} changed the open request`, cancelled: `${who} cancelled the open request` }[l.a];
     }
     ev.push({ t: l.t, actor: l.uid, icon: { requested: '📅', changed: '📅', accepted: '✅', declined: '❌', countered: '💬', cancelled: '🚫' }[l.a] || '📅', mid: b.memberId, fid: b.familyId,
@@ -974,12 +988,43 @@ const sitterSide = b => isSitter() && b.memberId === st.profile.memberId;
 // Waiting on me: sitters answer requests; parents and admins answer a suggested new time.
 const needsMe = () => (st.bookings || []).filter(b => b.date >= dIn(Date.now()) && ((sitterSide(b) && bkS(b) === 'requested') || (familySide(b) && bkS(b) === 'countered')));
 const bkStep = (b, a, extra = {}) => [...(b?.log || []), { t: Date.now(), by: myName(), uid: st.user.uid, a, ...extra }];
+/* Repeating bookings: one booking per day, sharing a seriesId and a summary: series { days: [0-6], every: 1|2, from, until, count }.
+   Each day can still be changed or cancelled on its own; the series screen acts on every upcoming day at once. */
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SERIES_MAX = 120;   // days in one repeating request (about 6 months of twice a week)
+const joinAnd = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' & ' + a[a.length - 1];
+const seriesTxt = s => s ? `${s.every === 2 ? 'Every other' : 'Every'} ${joinAnd(s.days.map(d => DOW[d]))}` : '';
+const seriesOf = b => b?.seriesId ? (st.bookings || []).filter(x => x.seriesId === b.seriesId).sort(bkByTime) : b ? [b] : [];
+function seriesDates(from, until, days, every) {
+  const out = [], start = parseDT(from), wk0 = addDays(start, -new Date(start).getDay());
+  for (let t = start; dIn(t) <= until && out.length <= SERIES_MAX; t = addDays(t, 1)) {
+    const weeks = Math.floor(Math.round((t - wk0) / 864e5) / 7);
+    if (days.includes(new Date(t).getDay()) && weeks % every === 0) out.push(dIn(t));
+  }
+  return out;
+}
+// Big batches go up in chunks; if the database refuses a chunk, retry it in smaller pieces.
+async function commitChunks(ops, size = 50) {
+  for (let i = 0; i < ops.length; i += size) {
+    const part = ops.slice(i, i + size);
+    try { await store.commit(part); }
+    catch (e) { if (size > 5 && e?.code === 'permission-denied') await commitChunks(part, 5); else throw e; }
+  }
+}
+// Same change to many days of a repeating booking; one notification (for the first day) describes them all.
+async function seriesWrite(list, data, a, extra = {}, quiet = false) {
+  list = [...list].sort(bkByTime); if (!list.length) return;
+  const now = Date.now(), ops = list.map(x => ({ op:'update', path: `${B()}/bookings/${x.id}`, data: { ...data, updatedAt: now, log: bkStep(x, a, { ...extra, series: list.length }) } }));
+  await commitChunks(ops);
+  if (!quiet) notify('booking', ops[0].path);
+}
 function bkLogText(b, l) {
   const me = l.uid === st.user.uid, who = me ? 'You' : (l.by || 'Someone');
   const s = sitterSide(b) ? 'you' : sitterName(b.memberId), times = l.start ? `${l.date && l.date !== b.date ? fmtDate(parseDT(l.date)) + ' ' : ''}${bkSpan(l)}` : '';
-  return ({ requested: `${who} asked ${s} to sit for ${famName(b.familyId)}`, changed: `${who} changed the request${times ? ' to ' + times : ''}`,
-    accepted: l.start ? `${who} OK'd ${times}` : `${who} said yes`, declined: `${who} can't make it`, countered: `${who} suggested ${times}`,
-    cancelled: `${who} cancelled`, logged: `${who} added the hours` }[l.a] || l.a) + (l.note ? ` · "${l.note}"` : '');
+  const days = l.series > 1 ? ` (${l.series} days)` : '';
+  return ({ requested: `${who} asked ${s} to sit for ${famName(b.familyId)}${days}`, changed: `${who} changed the request${times ? ' to ' + times : ''}${days}`,
+    accepted: l.start ? `${who} OK'd ${times}` : l.of ? `${who} said yes to ${l.series === l.of ? `all ${l.of} days` : `${l.series} of ${l.of} days`}` : `${who} said yes${days}`, declined: `${who} can't make it${days}`, countered: `${who} suggested ${times}`,
+    cancelled: `${who} cancelled${days}`, logged: `${who} added the hours` }[l.a] || l.a) + (l.note ? ` · "${l.note}"` : '');
 }
 function bookingRow(b, noDay) {
   const now = bkS(b), o = offerOf(b);
@@ -988,7 +1033,7 @@ function bookingRow(b, noDay) {
   const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
   const when = b.status === 'countered' && b.reply ? `${bkSpan(b)} → can do ${bkReplyWhen(b, b.reply)}` : bkSpan(b);
   return `<button class="row" data-act="openBooking" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
-    <div class="sub">${noDay ? "" : esc(bkDay(b.date)) + " · "}${esc(when)}</div>${grp}${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
+    <div class="sub">${b.seriesId ? '🔁 ' : ''}${noDay ? "" : esc(bkDay(b.date)) + " · "}${esc(when)}</div>${grp}${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
 }
 // Family side: one row for an open request sent to several sitters.
 function offerRow(o, bs) {
@@ -998,7 +1043,7 @@ function offerRow(o, bs) {
 }
 // Small "what's next" card on the home tabs.
 function nextUpCard() {
-  const today = dIn(Date.now()), need = needsMe();
+  const today = dIn(Date.now()), need = [...new Set(needsMe().map(b => b.seriesId || b.id))];   // a repeating request counts once
   const up = (st.bookings || []).filter(b => b.status === 'accepted' && b.date >= today).sort(bkByTime);
   if (!need.length && !up.length) return '';
   const n = up[0], label = n ? `${isSitter() ? famName(n.familyId) : sitterName(n.memberId)} · ${bkDay(n.date)} ${bkSpan(n)}` : '';
@@ -1006,13 +1051,55 @@ function nextUpCard() {
     ${need.length ? `<div class="name">${need.length} ${isSitter() ? `new request${need.length > 1 ? 's' : ''} to answer` : `new time${need.length > 1 ? 's' : ''} suggested`}</div>` : ''}
     ${n ? `<div class="${need.length ? 'sub' : 'name'}">Next: ${esc(label)}</div>` : ''}${up.length > 1 ? `<div class="sub">+ ${up.length - 1} more booked</div>` : ''}</div><span class="chev">›</span></div>`;
 }
+// One row for several days of a repeating booking.
+function seriesRow(list) {
+  list = [...list].sort(bkByTime);
+  const b = list[0], mixed = new Set(list.map(bkS)).size > 1;
+  const s = list.some(x => (sitterSide(x) && bkS(x) === 'requested') || (familySide(x) && bkS(x) === 'countered')) ? { t: 'Please answer', c: 'warn' } : mixed ? { t: `${list.length} days`, c: '' } : (BK[bkS(b)] || BK.requested);
+  const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
+  return `<button class="row" data-act="openSeries" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
+    <div class="sub">🔁 ${esc(seriesTxt(b.series))} · ${esc(bkSpan(b))}</div><div class="sub">${list.length} days from ${esc(bkDay(b.date))}${mixed ? ' · ' + esc(Object.entries(list.reduce((a, x) => (a[(BK[bkS(x)] || BK.requested).t] = (a[(BK[bkS(x)] || BK.requested).t] || 0) + 1, a), {})).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ')) : ''}</div></div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
+}
+// Rows for a list of bookings, with the days of a repeating booking folded into one row (where its first day falls).
+function foldRows(list) {
+  const out = [], at = {};
+  for (const b of list) {
+    if (!b.seriesId) { out.push([b]); continue; }
+    if (at[b.seriesId] == null) { at[b.seriesId] = out.length; out.push([]); }
+    out[at[b.seriesId]].push(b);
+  }
+  return out.map(g => g.length > 1 ? seriesRow(g) : bookingRow(g[0]));
+}
+// Who's booked, day by day, for one week. Tap a name to open that booking.
+const shortHM = s => fmtHM(s).replace(':00', '').replace(/\s/g, '').toLowerCase();
+function weekCard() {
+  const today = dIn(Date.now()), cur = wkOf(Date.now()), wk = st.schedWk ?? cur, end = addDays(wk, 6);
+  const live = (st.bookings || []).filter(b => ['accepted', 'requested', 'countered'].includes(bkS(b)) && !(b.offerId && b.status !== 'accepted' && offerFull(offerOf(b))));
+  let rows = '', n = 0;
+  for (let i = 0; i < 7; i++) {
+    const t = addDays(wk, i), d = dIn(t), day = live.filter(b => b.date === d).sort(bkByTime);
+    n += day.filter(b => b.status === 'accepted').length;
+    const chips = day.map(b => { const who = isSitter() ? famName(b.familyId) : sitterName(b.memberId).split(' ')[0] + (isAdmin() && st.families.length > 1 ? ' · ' + famName(b.familyId) : '');
+      const c = b.status === 'accepted' ? 'ok' : b.status === 'countered' ? 'info' : 'warn';
+      return `<button class="wkchip ${c}" data-act="openBooking" data-id="${b.id}">${b.status === 'accepted' ? '' : '⏳ '}${esc(who)}<br><span style="font-weight:600">${shortHM(b.start)}–${shortHM(b.end)}</span></button>`; }).join('');
+    rows += `<div class="wkday${d === today ? ' today' : ''}"><div class="d">${DOW[new Date(t).getDay()]}<b>${new Date(t).getDate()}</b></div><div class="chips">${chips || '<span class="sub">–</span>'}</div></div>`;
+  }
+  const label = wk === cur ? 'This week' : wk === addDays(cur, 7) ? 'Next week' : wk === addDays(cur, -7) ? 'Last week' : '';
+  return `<div class="card" style="padding:10px 14px"><div class="nav"><button data-act="schedWk" data-id="-7" aria-label="Previous week">‹</button>
+    <div class="center"><b>${label || esc(fmtDate(wk, { month:'short', day:'numeric' }))}</b><div class="sub">${esc(fmtDate(wk, { month:'short', day:'numeric' }))} – ${esc(fmtDate(end, { month:'short', day:'numeric' }))}${label === 'This week' ? '' : ' · <button class="link" data-act="schedWk" data-id="0" style="padding:0">Today</button>'}</div></div>
+    <button data-act="schedWk" data-id="7" aria-label="Next week">›</button></div>
+    <div style="margin-top:8px">${rows}</div>
+    <p class="sub" style="margin:6px 2px 0">${n ? `${n} booked` : 'Nothing booked'}${live.some(b => b.status !== 'accepted' && b.date >= dIn(wk) && b.date <= dIn(end)) ? ' · ⏳ = waiting for an answer' : ''}</p></div>`;
+}
 function viewSchedule() {
   const today = dIn(Date.now()), all = st.bookings || [], need = needsMe().sort(bkByTime);
   let h = isAdmin() || isParent() ? `<button class="btn primary block" data-act="newBooking">📅 Ask a sitter</button>` : '';
-  if (need.length) h += `<h3>👋 Needs your answer</h3><div class="list">${need.map(bookingRow).join('')}</div>`;
+  h += weekCard();
+  if (need.length) h += `<h3>👋 Needs your answer</h3><div class="list">${foldRows(need).join('')}</div>`;
   const waiting = all.filter(b => b.date >= today && !need.includes(b) && ['requested', 'countered'].includes(bkS(b))).sort(bkByTime);
   const rows = [], seen = new Set();
-  for (const b of waiting) {
+  rows.push(...foldRows(waiting.filter(b => b.seriesId)));
+  for (const b of waiting.filter(b => !b.seriesId)) {
     if (!openGroup(b)) { rows.push(bookingRow(b)); continue; }
     if (seen.has(b.offerId)) continue; seen.add(b.offerId);
     rows.push(offerRow(offerOf(b), groupOf(b).filter(x => x.status !== 'cancelled')));
@@ -1025,12 +1112,14 @@ function viewSchedule() {
   h += '<h3>📅 Coming up</h3>';
   if (isSitter() && up.length && !(myMember()?.remind || []).length) h += `<p class="hint" style="margin:0 6px 8px">⏰ Want a reminder before each job? <button class="link" data-tab="account" style="padding:0">Set one up</button></p>`;
   if (!up.length) h += `<p class="muted" style="margin:0 6px">Nothing booked yet.${isSitter() ? ' When a family asks you to sit, it shows up here.' : isWatcher() ? '' : ' Tap Ask a sitter to request a time.'}</p>`;
+  const soon = dIn(addDays(Date.now(), 14)), later = st.schedAll ? 0 : up.filter(b => b.date > soon).length;
   let day = null;
-  for (const b of up) { if (b.date !== day) { h += `${day ? '</div>' : ''}<p class="sub" style="margin:12px 6px 4px;font-weight:800">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</p><div class="list">`; day = b.date; } h += bookingRow(b, true); }
+  for (const b of later ? up.filter(b => b.date <= soon) : up) { if (b.date !== day) { h += `${day ? '</div>' : ''}<p class="sub" style="margin:12px 6px 4px;font-weight:800">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</p><div class="list">`; day = b.date; } h += bookingRow(b, true); }
   if (day) h += '</div>';
+  if (later) h += `<button class="btn soft block" data-act="schedAll">Show ${later} more booked after ${esc(fmtDate(parseDT(soon)))}</button>`;
   const past = all.filter(b => !toLog.includes(b) && !(familySide(b) && bkS(b) === 'filled')
     && ((b.date < today && b.date >= since) || (b.date >= today && ['declined', 'cancelled', 'filled'].includes(bkS(b))))).sort((a, b) => bkByTime(b, a));
-  if (past.length) h += `<h3>Earlier & cancelled</h3><div class="list">${past.slice(0, 30).map(bookingRow).join('')}</div>`;
+  if (past.length) h += `<h3>Earlier & cancelled</h3><div class="list">${foldRows(past).slice(0, 30).join('')}</div>`;
   return h;
 }
 function bookingSheet(id) {
@@ -1041,6 +1130,8 @@ function bookingSheet(id) {
   const btn = (v, label, cls = '') => `<button class="btn ${cls} block" value="${v}" formnovalidate>${label}</button>`;
   const lastNote = [...(b.log || [])].reverse().find(l => ['declined', 'cancelled'].includes(l.a))?.note;
   let acts = '';
+  const ser = b.seriesId ? seriesOf(b) : [], serOpen = ser.filter(x => x.date >= dIn(Date.now()) && x.status === 'requested').length;
+  if (mine && b.seriesId && serOpen > 1 && now === 'requested') acts += btn('series', `🔁 Answer all ${serOpen} days at once`, 'primary') + '<p class="hint" style="margin:4px 0 8px">Or answer just this day:</p>';
   if (mine && now === 'requested' && future) acts += btn('yes', '✅ Yes, I can', 'primary') + btn('but', '💬 Yes, but… (other times or a note)', 'soft') + btn('no', "❌ Can't make it");
   if (mine && now === 'accepted' && future) acts += btn('but', '💬 Suggest a change (day, times or a note)', 'soft') + btn('drop', "Can't make it anymore");
   if (mine && now === 'accepted' && !future && !b.entryId) acts += btn('log', '🕒 Add these hours', 'primary');
@@ -1049,6 +1140,7 @@ function bookingSheet(id) {
     + (now === 'accepted' ? btn('cancelBk', `Cancel ${esc(sitterName(b.memberId).split(' ')[0])}'s booking (opens the spot again)`) : '') + btn('cancelAll', 'Cancel the whole request');
   else if (fam && ['requested', 'countered', 'accepted'].includes(now) && famOK) acts += btn('change', '✏️ Change day or time', 'soft') + btn('cancelBk', now === 'accepted' ? 'Cancel booking' : 'Cancel request');
   if (fam && ['declined', 'cancelled', 'countered'].includes(now) && b.date >= dIn(Date.now())) acts += btn('askOther', '📅 Ask someone else', now === 'countered' ? '' : 'primary');
+  if (b.seriesId && !(mine && serOpen > 1 && now === 'requested')) acts += btn('series', `🔁 See all ${ser.length} days${fam ? ' (change or cancel them all)' : ''}`, 'soft');
   const grp = o ? `<div class="sub" style="margin-top:6px">👥 Asked ${o.sitterIds.length} sitters · ${esc(needTxt(o))}${fam ? ` · ${(o.filled || []).length} of ${o.need} filled` : ''}</div>`
     + (now === 'filled' ? `<div class="name" style="margin-top:8px">${mine ? 'Someone else said yes first, so this one is taken. Thanks anyway! 💜' : 'The spot was filled by someone else.'}</div>` : '') : '';
   openSheet(`<h2>${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} 📅</h2>
@@ -1056,6 +1148,7 @@ function bookingSheet(id) {
     <div class="card" style="margin:12px 0"><div class="name">${esc(bkDay(b.date))}${bkDay(b.date) !== fmtDate(parseDT(b.date)) ? ' · ' + esc(fmtDate(parseDT(b.date))) : ''}</div>
       <div class="sub" style="font-size:16px">${esc(bkSpan(b))} · ${fmtH(entryHours(b))}</div>
       ${b.note ? `<div class="sub" style="margin-top:4px">📝 ${esc(b.note)}</div>` : ''}${grp}
+      ${b.series ? `<div class="sub" style="margin-top:6px">🔁 ${esc(seriesTxt(b.series))} until ${esc(fmtDate(parseDT(b.series.until)))}</div>` : ''}
       ${now === 'countered' && b.reply ? `<div class="name" style="margin-top:10px">💬 ${esc(sitterSide(b) ? 'You' : sitterName(b.memberId))} can do ${esc(bkReplyWhen(b, b.reply))}</div>${b.reply.note ? `<div class="sub">"${esc(b.reply.note)}"</div>` : ''}` : ''}
       ${['declined', 'cancelled'].includes(b.status) && lastNote ? `<div class="sub" style="margin-top:8px">"${esc(lastNote)}"</div>` : ''}</div>
     ${clash.length ? `<p class="formmsg" style="display:block">⚠️ You're already booked then: ${esc(clash.map(x => famName(x.familyId) + ' ' + bkSpan(x)).join(', '))}</p>` : ''}
@@ -1071,6 +1164,7 @@ function bookingSheet(id) {
     log: () => () => entrySheet(null, b.memberId, b.familyId, { date: b.date, start: b.start, end: b.end, bid: b.id }),
     ok: () => bkUpdate(b, { status: 'accepted', date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'accepted', { date: b.reply.date || b.date, start: b.reply.start, end: b.reply.end }, 'Booked! 🎉'),
     change: () => () => requestSheet(b),
+    series: () => () => seriesSheet(b),
     askOther: () => () => requestSheet(null, { fid: b.familyId, date: b.date, start: b.start, end: b.end, note: b.note, other: b.memberId })
   }, 'bookingView');
 }
@@ -1102,6 +1196,68 @@ function offerSheet(b) {
     <div class="actions"><button class="btn" value="cancel" formnovalidate>Close</button></div>`,
     { ...h, change: () => () => requestSheet(b), cancelAll: () => () => replySheet(b, 'cancelled', true) }, 'offerView');
 }
+// A repeating booking: every day of it, and actions for all upcoming days at once.
+function seriesSheet(b) {
+  const all = seriesOf(b), today = dIn(Date.now()), up = all.filter(x => x.date >= today), past = all.length - up.length;
+  const mine = sitterSide(b), fam = familySide(b), h = {};
+  const ask = up.filter(x => x.status === 'requested'), booked = up.filter(x => x.status === 'accepted'), live = up.filter(x => ['requested', 'countered', 'accepted'].includes(x.status));
+  const off = up.length - live.length, btn = (v, label, cls = '') => `<button class="btn ${cls} block" value="${v}" formnovalidate>${label}</button>`;
+  const rows = up.map(x => { h['bk_' + x.id] = () => () => bookingSheet(x.id); const s = BK[bkS(x)] || BK.requested;
+    return `<button class="row" value="bk_${x.id}" formnovalidate style="width:100%"><div class="grow"><div class="name">${esc(fmtDate(parseDT(x.date)))}</div><div class="sub">${esc(bkSpan(x))}${x.note && x.note !== b.note ? ' · 📝 ' + esc(x.note) : ''}</div></div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`; }).join('');
+  let acts = '';
+  if (mine && ask.length) acts += btn('sYes', `✅ Yes to all ${ask.length} days`, 'primary') + (ask.length > 1 ? btn('sPick', '☑️ Pick the days I can do', 'soft') : '') + btn('sNo', `❌ Can't do ${ask.length > 1 ? 'these' : 'it'}`);
+  if (mine && booked.length) acts += btn('sDrop', `Can't make the rest anymore (${booked.length} day${booked.length > 1 ? 's' : ''})`);
+  if (fam && live.length) acts += btn('sChange', `✏️ Change the time for all ${live.length} upcoming`, 'soft') + btn('sCancel', `Cancel all ${live.length} upcoming`);
+  if (fam && off) acts += `<p class="hint" style="margin:6px 0 0">To find someone for a day that's off, tap that day, then Ask someone else.</p>`;
+  openSheet(`<h2>🔁 ${esc(seriesTxt(b.series))}</h2>
+    <p class="sub" style="margin:0">${esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId) + ' · ' + famName(b.familyId))} · until ${esc(fmtDate(parseDT(b.series.until)))}</p>
+    <div class="card" style="margin:12px 0"><div class="name">${esc(bkSpan(up[0] || b))}${b.note ? ` · 📝 ${esc(b.note)}` : ''}</div>
+      <div class="sub">${[booked.length && `${booked.length} booked`, ask.length && `${ask.length} waiting for an answer`, up.filter(x => x.status === 'countered').length && `${up.filter(x => x.status === 'countered').length} with other times suggested`, off && `${off} off`].filter(Boolean).join(' · ') || 'No upcoming days'}${past ? ` · ${past} already passed` : ''}</div></div>
+    ${acts}
+    ${up.length ? `<h3 style="margin-left:0">Upcoming days</h3><div class="list">${rows}</div>` : ''}
+    <div class="actions"><button class="btn" value="cancel" formnovalidate>Close</button></div>`, {
+    ...h,
+    async sYes() { await seriesWrite(ask, { status: 'accepted', reply: null, respondedAt: Date.now() }, 'accepted', { of: ask.length }); toast(`Booked ${ask.length} days! 🎉`); },
+    sPick: () => () => seriesPickSheet(b, ask),
+    sNo: () => () => replySheet(b, 'declined', false, ask),
+    sDrop: () => () => replySheet(b, 'cancelled', false, booked),
+    sCancel: () => () => replySheet(b, 'cancelled', false, live),
+    sChange: () => () => seriesChangeSheet(b, live)
+  }, 'seriesView');
+}
+// Sitter: say yes to some days of a repeating request; the rest are marked "can't".
+function seriesPickSheet(b, ask) {
+  openSheet(`<h2>☑️ Which days can you do?</h2><p class="sub" style="margin:0">${esc(famName(b.familyId))} · ${esc(bkSpan(ask[0]))}</p>
+    <p class="hint">Untick the days you can't do. ${esc(famName(b.familyId))} gets one message with your answer.</p>
+    ${ask.map(x => `<label class="check" style="margin-top:6px"><input type="checkbox" name="d_${x.id}" checked> ${esc(fmtDate(parseDT(x.date)))}${x.start !== ask[0].start || x.end !== ask[0].end ? ' · ' + esc(bkSpan(x)) : ''}</label>`).join('')}
+    <label>Note (optional)<input name="note" maxlength="200" autocomplete="off" placeholder="e.g. I have practice on Thursdays"></label>
+    ${sheetActions({ save: 'Send' })}`, {
+    async save(fd) {
+      const yes = ask.filter(x => fd['d_' + x.id]), no = ask.filter(x => !fd['d_' + x.id]), note = (fd.note || '').trim().slice(0, 200);
+      if (!yes.length) { alert("Tick at least one day, or go back and tap Can't do these."); return false; }
+      await seriesWrite(yes, { status: 'accepted', reply: null, respondedAt: Date.now() }, 'accepted', { of: ask.length, ...(note ? { note } : {}) });
+      if (no.length) await seriesWrite(no, { status: 'declined', respondedAt: Date.now() }, 'declined', note ? { note } : {}, true);
+      toast(`Booked ${yes.length} of ${ask.length} days 🎉`);
+    }
+  }, 'seriesPick');
+}
+// Family: new time (and note) for every upcoming day of a repeating booking. The sitter is asked again.
+function seriesChangeSheet(b, live) {
+  const f = live[0] || b;
+  openSheet(`<h2>✏️ Change all upcoming</h2><p class="sub" style="margin:0">${esc(sitterName(b.memberId))} · ${esc(seriesTxt(b.series))} · ${live.length} days</p>
+    <div class="two"><label>Start<input type="time" name="start" required value="${f.start}"></label><label>End<input type="time" name="end" required value="${f.end}"></label></div>
+    <label>Note<input name="note" maxlength="200" autocomplete="off" value="${esc(f.note)}"></label>
+    <p class="hint">${esc(sitterName(b.memberId).split(' ')[0])} gets one message and is asked again for these days. To change just one day, tap that day instead.</p>
+    ${sheetActions({ save: 'Send change' })}`, {
+    async save(fd) {
+      if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
+      const note = (fd.note || '').trim().slice(0, 200), list = live.filter(x => x.start !== fd.start || x.end !== fd.end || (x.note || '') !== note);
+      if (!list.length) return;
+      await seriesWrite(list, { start: fd.start, end: fd.end, note, status: 'requested', reply: null }, 'changed', { start: fd.start, end: fd.end });
+      toast(`Change sent for ${list.length} days 📅`);
+    }
+  }, 'seriesChange');
+}
 // Family: change or cancel every booking of an open request at once (the spots start empty again).
 async function groupWrite(b, data, a, extra) {
   const now = Date.now(), live = groupOf(b).filter(x => !['cancelled', ...(data.status === 'cancelled' ? ['declined'] : [])].includes(x.status));
@@ -1111,12 +1267,13 @@ async function groupWrite(b, data, a, extra) {
 }
 // Cancelling: pick a reason with one tap. Required once a sitter has said yes (or "yes, but"); optional for a request nobody answered.
 const CANCEL_WHY = { sitter: ['Sick', 'Plans changed', 'Schedule conflict', 'Emergency', 'Other'], family: ['Sick', 'Plans changed', 'No longer needed', 'Schedule conflict', 'Emergency', 'Other'] };
-function replySheet(b, status, all = false) {
+function replySheet(b, status, all = false, list = null) {
   const counter = status === 'countered', cancel = status === 'cancelled';
-  const title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : all ? '🚫 Cancel the whole request' : '🚫 Cancel';
-  const mustWhy = cancel && (all ? groupOf(b) : [b]).some(x => ['accepted', 'countered'].includes(x.status));
+  const title = counter ? '💬 Yes, but…' : status === 'declined' ? "❌ Can't make it" : all ? '🚫 Cancel the whole request' : list ? `🚫 Cancel ${list.length} day${list.length > 1 ? 's' : ''}` : '🚫 Cancel';
+  const mustWhy = cancel && (list || (all ? groupOf(b) : [b])).some(x => ['accepted', 'countered'].includes(x.status));
   const whys = CANCEL_WHY[isSitter() ? 'sitter' : 'family'];
-  openSheet(`<h2>${title}</h2><p class="sub" style="margin:0">${all ? `Everyone asked (${groupOf(b).length})` : esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} · ${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</p>
+  const when = list ? `🔁 ${seriesTxt(b.series)} · ${list.length} day${list.length > 1 ? 's' : ''} from ${fmtDate(parseDT(list[0].date))}` : `${bkDay(b.date)} · ${bkSpan(b)}`;
+  openSheet(`<h2>${title}</h2><p class="sub" style="margin:0">${all ? `Everyone asked (${groupOf(b).length})` : esc(isSitter() ? famName(b.familyId) : sitterName(b.memberId))} · ${esc(when)}</p>
     ${counter ? `<p class="hint">Change the day or times to what works for you, and/or add a note.</p>
       <label>Day<input type="date" name="date" required value="${b.date}"></label>
       <div class="two"><label>I can start<input type="time" name="start" required value="${b.start}"></label><label>I can stay until<input type="time" name="end" required value="${b.end}"></label></div>` : ''}
@@ -1132,6 +1289,7 @@ function replySheet(b, status, all = false) {
       // The reason is kept on its own and also leads the note, so notifications and history show it.
       const extra = reason ? { reason, note: (reason === 'Other' ? note : reason + (note ? ' · ' + note : '')).slice(0, 200) } : note ? { note } : {};
       if (all) { await groupWrite(b, { status: 'cancelled', respondedAt: Date.now() }, 'cancelled', extra); toast('Cancelled'); return; }
+      if (list) { await seriesWrite(list, { status, respondedAt: Date.now() }, status, extra); toast(cancel ? `Cancelled ${list.length} days` : 'Sent'); return; }
       if (!counter) return bkUpdate(b, { status, respondedAt: Date.now() }, status, extra, status === 'declined' ? 'Sent' : 'Cancelled');
       if (fd.start === fd.end) { alert("Start and end can't be the same time."); return false; }
       const same = fd.date === b.date && fd.start === b.start && fd.end === b.end;
@@ -1146,10 +1304,27 @@ function replySheet(b, status, all = false) {
 function syncNeed() {
   const box = sheetForm.querySelector('[data-need]'), sel = sheetForm.elements.need; if (!box || !sel) return;
   const fid = sheetForm.elements.fid?.value, n = sheetForm.querySelectorAll(`[data-fam="${fid}"] input:checked`).length, cur = sel.value || 'all';
-  box.hidden = n < 2; if (n < 2) return;
+  box.hidden = n < 2 || (sheetForm.elements.rep?.value || 'no') !== 'no'; if (box.hidden) return;
   sel.innerHTML = `<option value="all">${n === 2 ? 'Both' : 'All ' + n} - Book each one</option>`
     + Array.from({ length: n - 1 }, (_, i) => `<option value="${i + 1}">${i + 1} - ${i ? `First ${i + 1} to say yes` : 'First to say yes'}</option>`).join('');
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
+}
+// Ask sheet: Repeat. Shows the day chips and Until date, and how many days that makes.
+function repeatPlan(fd) {
+  const every = fd.rep === '2w' ? 2 : 1, days = DOW.map((_, i) => i).filter(i => fd['rd_' + i]);
+  return { every, days, dates: fd.date && fd.until && days.length ? seriesDates(fd.date, fd.until, days, every) : [] };
+}
+function syncRepeat(t) {
+  const box = sheetForm.querySelector('[data-rep]'), f = sheetForm.elements; if (!box || !f.rep) return;
+  const on = f.rep.value !== 'no'; box.hidden = !on;
+  if (!on) return;
+  // Starting to repeat (or changing the first day): tick that day's weekday if nothing is ticked yet.
+  if ((t?.name === 'rep' || t?.name === 'date') && f.date.value && !DOW.some((_, i) => f['rd_' + i].checked)) f['rd_' + new Date(parseDT(f.date.value)).getDay()].checked = true;
+  if (!f.until.value && f.date.value) f.until.value = dIn(addDays(parseDT(f.date.value), 56));
+  const fd = Object.fromEntries(new FormData(sheetForm)), p = repeatPlan(fd), out = sheetForm.querySelector('[data-repcount]');
+  out.textContent = !p.days.length ? 'Pick at least one day.' : fd.until < fd.date ? 'Until has to be after the first day.'
+    : p.dates.length > SERIES_MAX ? `That's more than ${SERIES_MAX} days. Pick an earlier Until date.`
+    : `${p.dates.length} day${p.dates.length === 1 ? '' : 's'}: ${seriesTxt(p)}, ${fmtDate(parseDT(p.dates[0] || fd.date))} to ${fmtDate(parseDT(p.dates[p.dates.length - 1] || fd.until))}`;
 }
 // Parent / admin: ask one or more sitters for a time, or change a request.
 function requestSheet(b, pre = {}) {
@@ -1166,6 +1341,12 @@ function requestSheet(b, pre = {}) {
         <div data-need hidden><label>How many sitters do you need?<select name="need"></select></label><p class="hint" style="margin-top:4px">Everyone ticked gets the request. Once enough say yes, it's filled and the rest are told they're not needed.</p></div>`}
     <label>Day<input type="date" name="date" required value="${b?.date ?? pre.date ?? dIn(Date.now())}"></label>
     <div class="two"><label>Start<input type="time" name="start" required value="${b?.start ?? pre.start ?? last.start ?? '18:00'}"></label><label>End<input type="time" name="end" required value="${b?.end ?? pre.end ?? last.end ?? '22:00'}"></label></div>
+    ${b ? '' : `<label>Repeat<select name="rep"><option value="no">Doesn't repeat</option><option value="1w">Every week</option><option value="2w">Every 2 weeks</option></select></label>
+      <div data-rep hidden><label style="margin-bottom:4px">On these days</label>
+        <div class="btnrow" style="flex-wrap:wrap;margin-top:6px">${DOW.map((d, i) => `<label class="btn soft small pick"><input type="checkbox" name="rd_${i}">${d}</label>`).join('')}</div>
+        <label>Until<input type="date" name="until"></label>
+        <p class="hint" data-repcount style="margin-top:4px"></p>
+        <p class="hint" style="margin-top:0">The sitter gets one message for all the days and can say yes to all or pick days. You can change or cancel one day or all of them later.</p></div>`}
     <label>Note<input name="note" maxlength="200" autocomplete="off" placeholder="Optional, e.g. dinner at 6, bedtime 8:30" value="${esc(b?.note ?? pre.note)}"></label>
     <p class="hint">If End is earlier than Start, it ends after midnight.${b?.offerId ? ' Changing it asks everyone again, and any spots already filled open back up.' : b?.status === 'accepted' ? ' Changing a booked time asks the sitter again.' : ''}</p>
     ${sheetActions({ save: b ? 'Send change' : 'Send request' })}`, {
@@ -1186,6 +1367,26 @@ function requestSheet(b, pre = {}) {
       const f = fd.fid || fid, mids = (family(f)?.sitterIds || []).filter(mid => fd[`s_${f}_${mid}`]);
       if (!mids.length) { alert('Tick the sitter (or sitters) you want to ask.'); return false; }
       if (admin) LS.setItem('lh.bookFam', f);
+      // Repeating: one booking per day for each sitter ticked, linked by a seriesId (one per sitter). Always "book each one".
+      const rep = fd.rep && fd.rep !== 'no' ? repeatPlan(fd) : null;
+      if (rep) {
+        if (!rep.days.length) { alert('Pick at least one day for it to repeat on.'); return false; }
+        if (!rep.dates.length) { alert('No days fall between the first day and Until. Check the dates.'); return false; }
+        if (rep.dates.length > SERIES_MAX) { alert(`That's more than ${SERIES_MAX} days. Pick an earlier Until date (you can always add more later).`); return false; }
+        const series = { days: rep.days, every: rep.every, from: rep.dates[0], until: rep.dates[rep.dates.length - 1], count: rep.dates.length }, ops = [], first = [];
+        for (const mid of mids) {
+          const seriesId = store.newId();
+          rep.dates.forEach((date, i) => {
+            const path = `${B()}/bookings/${store.newId()}`; if (!i) first.push(path);
+            ops.push({ op:'set', path, data: { familyId: f, memberId: mid, date, start: fd.start, end: fd.end, note, status: 'requested', reply: null, entryId: null,
+              createdBy: st.user.uid, createdByName: myName(), createdAt: now, updatedAt: now, seriesId, series,
+              log: [{ t: now, by: myName(), uid: st.user.uid, a: 'requested', series: rep.dates.length }] } });
+          });
+        }
+        await commitChunks(ops); first.forEach(p => notify('booking', p));
+        st.tab = 'schedule'; st.detail = null;
+        toast(`Asked ${mids.length > 1 ? mids.length + ' sitters' : sitterName(mids[0])} for ${rep.dates.length} days 🔁`); return;
+      }
       // Fewer needed than asked: it's an open request, first to say yes gets the spot(s).
       const need = mids.length > 1 && fd.need && fd.need !== 'all' ? Math.min(+fd.need, mids.length - 1) : 0, offerId = need ? store.newId() : null;
       const ops = mids.map(mid => ({ op:'set', path: `${B()}/bookings/${offerId ? offerId + '_' + mid : store.newId()}`, data: { familyId: f, memberId: mid, date: fd.date, start: fd.start, end: fd.end, note,
@@ -1276,7 +1477,7 @@ function render() {
   // Under the title: "Hi Pat" on the first tab, so everyone sees whose account this is. (The group name lives in Account, Settings and invites.)
   const first = (myMember()?.name || '').trim().split(/\s+/)[0];
   $('#biz').textContent = p && st.biz && first && st.tab === tabs[0]?.[0] ? `Hi ${first}` : '';
-  const nB = p && st.biz ? needsMe().length : 0;
+  const nB = p && st.biz ? new Set(needsMe().map(b => b.seriesId || b.id)).size : 0;
   const sig = tabs.map(t => t[0]).join() + '|' + st.tab + '|' + nB + '|' + nA;
   if (sig !== lastTabsSig) {
     lastTabsSig = sig;
@@ -1764,6 +1965,9 @@ const ACT = {
     catch (e) { alert(friendly(e)); }
   },
   openOffer(id) { const b = (st.bookings || []).filter(x => x.offerId === id).sort((a, c) => (a.status === 'cancelled') - (c.status === 'cancelled'))[0]; if (b) offerSheet(b); },
+  openSeries(id) { const b = (st.bookings || []).find(x => x.id === id); if (b) seriesSheet(b); },
+  schedWk(d) { st.schedWk = +d ? addDays(st.schedWk ?? wkOf(Date.now()), +d) : null; render(); },
+  schedAll() { st.schedAll = true; render(); },
   tickAll() { const fid = sheetForm.elements.fid?.value; sheetForm.querySelectorAll(`[data-fam="${fid}"] input`).forEach(i => i.checked = true); syncNeed(); },
   pickMethod(v) { const i = sheetForm.elements.method; if (i) { i.value = v; i.setCustomValidity(''); } },
   goLive() { goLive(); },
@@ -1852,6 +2056,7 @@ sheetForm.addEventListener('input', e => {
   const k = sheetForm.dataset.kind, t = e.target;
   if (k === 'entry') updatePreview();
   if (k === 'booking' && t.name === 'fid') sheetForm.querySelectorAll('[data-fam]').forEach(d => d.hidden = d.dataset.fam !== t.value);
+  if (k === 'booking') syncRepeat(t);
   if (k === 'booking' && t.name !== 'need') syncNeed();
   if (k === 'family' && t.name === 'add' && sheetForm.elements.addRate) sheetForm.elements.addRate.value = member(t.value)?.rate ?? '';
   if (k === 'member' && t.name === 'role') { sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value); sheetForm.querySelectorAll('[data-notfor]').forEach(d => d.hidden = d.dataset.notfor === t.value); }
