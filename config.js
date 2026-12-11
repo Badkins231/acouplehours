@@ -1,4 +1,4 @@
-// Little Hours setup: connects the app to the "Little Hours" Firebase project.
+// Couple Hours setup: connects the app to its Firebase project (the project ID little-hours-cbeaa is permanent).
 // These values are not secret. Access is controlled by the rules in firestore.rules.
 // Set this back to null to run in DEMO MODE (everything stays on one device).
 window.HOURTRACK_FIREBASE = {
@@ -11,7 +11,7 @@ window.HOURTRACK_FIREBASE = {
 };
 
 // Notifications (see SETUP.md Part D). Paste the Cloudflare Worker address into url.
-window.LITTLEHOURS_PUSH = {
+window.COUPLEHOURS_PUSH = {
   url: "https://little-hours-push.mckhayden.workers.dev/",
   vapidKey: "BIQJWqCVRNvgT6Qa4bw3vwu-DtW_Xr-RdC1HtaAZDbA1kA8udiK67ziamQsl_1w8AB6MHuoy8EShga5y8FMeMM4"
 };

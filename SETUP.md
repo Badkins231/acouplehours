@@ -11,7 +11,7 @@ Until Firebase is connected, the app runs in **demo mode**, where each phone onl
 ## Part A: Firebase (about 10 minutes, one time)
 
 1. Go to **https://console.firebase.google.com** and sign in with any Google account.
-2. Click **Create a project** → name it `little-hours` → you can turn **off** Google Analytics → **Create project**.
+2. Click **Create a project** → name it `couple-hours` → you can turn **off** Google Analytics → **Create project**.
 3. Left menu: **Build → Authentication → Get started**.
    Click **Email/Password** → switch on the first toggle → **Save**.
 4. Left menu: **Build → Firestore Database → Create database**.
@@ -19,13 +19,13 @@ Until Firebase is connected, the app runs in **demo mode**, where each phone onl
 5. Still in Firestore, open the **Rules** tab. Delete everything there, paste in the whole
    contents of the `firestore.rules` file from this folder, and click **Publish**.
 6. Click the **gear icon** (top left) → **Project settings**. Scroll to **Your apps** → click the **`</>`** (Web) icon →
-   nickname `little-hours` → **Register app**. (Skip "Firebase Hosting".)
+   nickname `couple-hours` → **Register app**. (Skip "Firebase Hosting".)
 7. You'll see a block like this. **Copy it** (paste it to Claude, or put it in `config.js` yourself):
    ```js
    const firebaseConfig = {
      apiKey: "AIza...",
-     authDomain: "little-hours-xxxx.firebaseapp.com",
-     projectId: "little-hours-xxxx",
+     authDomain: "couple-hours-xxxx.firebaseapp.com",
+     projectId: "couple-hours-xxxx",
      storageBucket: "...",
      messagingSenderId: "...",
      appId: "1:...:web:..."
@@ -35,7 +35,7 @@ Until Firebase is connected, the app runs in **demo mode**, where each phone onl
 
 ## Part B: Put it online
 
-- **GitHub Pages** (Claude can do this for you): creates a free link like `https://yourname.github.io/little-hours/`.
+- **GitHub Pages** (Claude can do this for you): creates a free link like `https://yourname.github.io/acouplehours/`.
 - **Netlify Drop**: go to https://app.netlify.com/drop, sign up free, and drag this whole folder onto the page.
 
 Then in Firebase: **Authentication → Settings → Authorized domains → Add domain** → add your link's domain
@@ -97,13 +97,13 @@ Notifications are sent by a small free Cloudflare Worker. The secret keys live i
 1. **Firebase key for the worker:** Firebase console → ⚙️ **Project settings** → **Service accounts** → **Generate new private key** → **Generate key**. A `.json` file downloads. Keep it private.
 2. **Database rules:** Firebase console → **Firestore Database** → **Rules**. Replace everything with the contents of `firestore.rules`, then tap **Publish**.
 3. **Cloudflare account:** sign up free at dash.cloudflare.com. No card needed.
-4. **Create the worker:** **Workers & Pages** → **Create** → **Create Worker** (Hello World), name it `little-hours-push`, then **Deploy**.
+4. **Create the worker:** **Workers & Pages** → **Create** → **Create Worker** (Hello World), name it `acouplehours-push`, then **Deploy**.
 5. **Paste the code:** tap **Edit code**. Delete everything, paste in all of `push/worker.js`, then tap **Deploy**.
 6. **Secrets:** go to the worker's **Settings** → **Variables and Secrets**. Add three, each with type **Secret**:
    - `VAPID_PUBLIC_KEY`: the long key on line 2 of `private/vapid.txt`
    - `VAPID_PRIVATE_JWK`: the `{"kty":"EC"...}` line from `private/vapid.txt`
    - `FIREBASE_SA`: the entire contents of the `.json` file from step 1
 7. **Weekly reminder:** go to the worker's **Settings** → **Trigger events** → **Add** → **Cron Triggers**, enter `0 * * * *`, and tap **Add**. The reminder goes to sitters at 6pm on the last day of the pay week.
-8. **Connect the app:** copy the worker's address (`https://little-hours-push.<you>.workers.dev`) and put it in `config.js` as `url` under `LITTLEHOURS_PUSH`.
+8. **Connect the app:** copy the worker's address (`https://acouplehours-push.<you>.workers.dev`) and put it in `config.js` as `url` under `COUPLEHOURS_PUSH`.
 
 **On each phone:** open Couple Hours from the Home Screen icon → **Account** (or **Settings** for admins) → **Turn on notifications** → **Allow**. Tap **Test** to check that it works.

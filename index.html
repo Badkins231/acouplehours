@@ -458,7 +458,7 @@ const TABS = {
 const demoNote = () => (!LS.ok ? `<div class="demo" style="background:var(--danger-2);color:var(--danger)"><b>This browser is blocking saving</b> (private mode or an app preview). Open the link in Safari or Chrome instead.</div>` : '')
   + (store.demo ? `<div class="demo"><b>Demo mode:</b> works on this one device only. To use it on several phones, connect Firebase (see SETUP.md).</div>` : '');
 // ---------- Notifications (sent by the Cloudflare worker, see SETUP.md Part D) ----------
-const PUSH = window.LITTLEHOURS_PUSH || {};
+const PUSH = window.COUPLEHOURS_PUSH || {};
 const pushReady = () => !!(PUSH.url && PUSH.vapidKey) && !store.demo;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const pushCapable = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -683,7 +683,7 @@ async function downloadRecords() {
       ACT[l.a] || l.a, l.by, [l.note, l.to ? 'sent to ' + l.to : '', l.group ? 'part of one ' + money(l.group) + ' payment' : ''].filter(Boolean).join(' · ')]);
   rows.sort((a, b) => String(a[1]).localeCompare(String(b[1])));
   const text = '﻿' + [cols, ...rows].map(r => r.map(csv).join(',')).join('\r\n');
-  const name = `little-hours-records-${new Date().toLocaleDateString('en-CA')}.csv`;
+  const name = `couple-hours-records-${new Date().toLocaleDateString('en-CA')}.csv`;
   const file = new File([text], name, { type: 'text/csv' });
   try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Couple Hours records' }); return; } }
   catch (e) { if (e.name === 'AbortError') return; }
