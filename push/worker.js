@@ -9,8 +9,8 @@
 
 const PROJECT = 'little-hours-cbeaa';
 const API_KEY = 'AIzaSyAk9k51JcIZy9OMMACDJXgk1_-wRL2qaj0';          // public web key, same as config.js
-const APP_URL = 'https://badkins231.github.io/little-hours/';
-const ALLOWED_ORIGINS = ['https://badkins231.github.io', 'http://localhost:8765'];
+const APP_URL = 'https://acouplehours.com/';
+const ALLOWED_ORIGINS = ['https://acouplehours.com', 'https://www.acouplehours.com', 'https://badkins231.github.io', 'http://localhost:8765'];
 const REMINDER_HOUR = 18;                                            // 6pm local, last day of the pay week
 
 // ---------- small helpers ----------

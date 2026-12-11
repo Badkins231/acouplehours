@@ -50,7 +50,7 @@ Example cast: **you = Admin**, one **Parent**, two **Sitters**. Each phone needs
 **Phone 1: you (Admin)**
 1. Open the link in **Safari** → Share button → **Add to Home Screen** → open **Couple Hours** from the home screen.
 2. **Create account** (your email + a password).
-3. Open the app link with **?new** on the end (e.g. `https://badkins231.github.io/little-hours/?new`). Only that link shows **✨ Set it up (admin)**. Enter a group name (e.g. "Sunny Sitters") and your name, then tap **Create group**. Everyone else just sees Join.
+3. Open the app link with **?new** on the end (e.g. `https://acouplehours.com/?new`). Only that link shows **✨ Set it up (admin)**. Enter a group name (e.g. "Sunny Sitters") and your name, then tap **Create group**. Everyone else just sees Join.
 4. Follow the **Getting started** checklist:
    - **Families → + Add a family**, e.g. "Smith Family".
    - **People → + Sitter / Nanny**: name, **their email**, type (Babysitter, Nanny or Adult sitter), usual hourly pay,
