@@ -8,7 +8,7 @@
 // Cron trigger (Worker → Settings → Triggers): */15 * * * *   (every 15 minutes, for job reminders and the weekly reminder)
 
 const PROJECT = 'couple-hours';
-const API_KEY = 'AIzaSyAk9k51JcIZy9OMMACDJXgk1_-wRL2qaj0';          // public web key, same as config.js
+const API_KEY = 'AIzaSyAqdB_EdEMD82DSl3Sreejk8_eCepgdMOw';          // public web key, same as config.js
 const APP_URL = 'https://acouplehours.com/';
 const ALLOWED_ORIGINS = ['https://acouplehours.com', 'https://www.acouplehours.com', 'https://badkins231.github.io', 'http://localhost:8765'];
 const REMINDER_HOUR = 18;                                            // 6pm local, last day of the pay week
