@@ -151,7 +151,7 @@ dialog::backdrop{background:rgba(30,20,60,.45)}
 </style>
 </head>
 <body>
-<header class="top"><h1 id="title">Couple Hours</h1><div id="biz"></div></header>
+<header class="top"><h1 id="title">Couple Hours™</h1><div id="biz"></div></header>
 <main id="view"><p class="center muted" style="margin-top:40px">Loading…</p></main>
 <nav class="tabs" id="tabs"></nav>
 <dialog id="sheet"><form method="dialog" id="sheetForm" class="form"></form></dialog>
@@ -626,7 +626,7 @@ let authMode = 'signup';
 function viewAuth() {
   const up = authMode === 'signup';
   return `<div class="auth"><div class="brand hero"><img src="icon-192.png" width="76" height="76" alt="" style="border-radius:20px;box-shadow:0 6px 18px rgba(0,0,0,.18)">
-    <h2>Couple Hours</h2><div class="sub">Sitter & nanny hours and pay, made easy 💜</div></div>${demoNote()}
+    <h2>Couple Hours™</h2><div class="sub">Sitter & nanny hours and pay, made easy 💜</div></div>${demoNote()}
     <div class="seg"><button data-act="authMode" data-mode="signup" ${up ? 'aria-current="true"' : ''}>Create account</button><button data-act="authMode" data-mode="signin" ${up ? '' : 'aria-current="true"'}>Sign in</button></div>
     <form class="form card" data-form="auth" novalidate>
       <label>Email<input type="email" name="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="email"></label>
@@ -638,7 +638,7 @@ function viewAuth() {
     </form></div>${up ? `<p class="hint center" style="margin:12px 8px">${DISCLAIMER}</p>` : ''}`;
 }
 // ---------- Disclaimer and records download ----------
-const DISCLAIMER = 'Couple Hours is a free tool for tracking hours and payment records. It doesn\'t process payments, handle payroll, or provide tax or legal advice. Families and caregivers are responsible for their own tax obligations.';
+const DISCLAIMER = 'Couple Hours™ is a free tool for tracking hours and payment records. It doesn\'t process payments, handle payroll, or provide tax or legal advice. Families and caregivers are responsible for their own tax obligations.';
 const themeNow = () => { try { return localStorage.getItem('ch.theme') || 'auto'; } catch { return 'auto'; } };
 const themeCard = () => `<div class="card"><div class="name">🌗 Appearance</div><div class="seg" style="margin-top:10px">${[['auto', 'Auto'], ['light', '☀️ Light'], ['dark', '🌙 Dark']]
   .map(([k, l]) => `<button data-act="setTheme" data-id="${k}" ${themeNow() === k ? 'aria-current="true"' : ''}>${l}</button>`).join('')}</div>
@@ -1521,7 +1521,7 @@ async function goLive() {
 
 // Admins show this to people (or put it on a slide) so they can open the app without typing the address.
 const APP_LINK = 'https://acouplehours.com/';
-const shareAppCard = () => `<div class="card center"><div class="name">📲 Share Couple Hours</div>
+const shareAppCard = () => `<div class="card center"><div class="name">📲 Share Couple Hours™</div>
   <p class="sub" style="margin:4px 0 10px">People point their iPhone camera at this code to open the app, then join with the invite code you send them.</p>
   <img src="qr.png" alt="QR code that opens acouplehours.com" width="200" height="200" style="background:#fff;padding:8px;border-radius:12px;display:block;margin:0 auto">
   <div class="sub" style="margin:8px 0 10px">acouplehours.com</div>
@@ -1564,7 +1564,7 @@ async function checkLink() {
   linkCheck = null;
 }
 function render() {
-  let html, title = 'Couple Hours', tabs = [], nA = 0;
+  let html, title = 'Couple Hours™', tabs = [], nA = 0;
   const p = st.profile;
   const ready = p && st.biz && st.got.members && st.got.families;
   // Opened from a notification about one booking: show it once it has loaded.
