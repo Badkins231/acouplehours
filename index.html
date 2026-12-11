@@ -1518,6 +1518,14 @@ async function goLive() {
   try { await store.commit([{ op:'update', path: B(), data: { live: true, liveAt: Date.now() } }]); toast("You're live 🚀"); } catch (e) { alert(friendly(e)); }
 }
 
+// Admins show this to people (or put it on a slide) so they can open the app without typing the address.
+const APP_LINK = 'https://acouplehours.com/';
+const shareAppCard = () => `<div class="card center"><div class="name">📲 Share Couple Hours</div>
+  <p class="sub" style="margin:4px 0 10px">People point their iPhone camera at this code to open the app, then join with the invite code you send them.</p>
+  <img src="qr.png" alt="QR code that opens acouplehours.com" width="200" height="200" style="background:#fff;padding:8px;border-radius:12px;display:block;margin:0 auto">
+  <div class="sub" style="margin:8px 0 10px">acouplehours.com</div>
+  <button class="btn soft small" data-act="shareApp" style="margin:0">Share link</button></div>`;
+
 function viewSettings() {   // admin
   const b = st.biz;
   return demoNote() + `<div class="card flex">${avatar(myName(), 52)}<div class="grow"><div class="name">${esc(myName())}</div><div class="sub">${esc(st.user.email)} · Admin</div></div></div>
@@ -1527,6 +1535,7 @@ function viewSettings() {   // admin
     <p class="hint">Pay weeks run ${DAYS[b.weekStart]} – ${DAYS[(b.weekStart + 6) % 7]}.</p>
     <p class="formmsg" role="alert"></p>
     <button class="btn primary block">Save</button></form>
+  ${shareAppCard()}
   ${practiceCard()}
   <div class="card"><div class="name">📊 Totals</div><p class="sub" style="margin:4px 0 10px">You always see everyone's hours and pay added up (this month, this year, all time) on Overview. Sitters, parents and sitter's parents only see their own totals if you switch them on, one person at a time in People, or everyone here.
     ${(() => { const ms = st.members.filter(m => m.role !== 'admin' && m.active); const n = ms.filter(m => m.showTotals).length; return `<br><b>${n} of ${ms.length}</b> ${ms.length === 1 ? 'person sees' : 'people see'} totals.`; })()}</p>
@@ -2115,6 +2124,10 @@ const ACT = {
     try { await store.resetPw(e); toast('Reset email sent ✉️'); } catch (err) { alert(friendly(err)); }
   },
   copyText(_, el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied'), () => toast(el.dataset.text)); },
+  shareApp() {
+    if (navigator.share) navigator.share({ title: 'Couple Hours', url: APP_LINK }).catch(() => {});
+    else navigator.clipboard?.writeText(APP_LINK).then(() => toast('Link copied'), () => toast(APP_LINK));
+  },
   groupAccept(id) { groupRespond(id, 'accepted'); },
   groupUnconfirm(id) { groupRespond(id, 'paid'); },
   groupDispute(id) {
