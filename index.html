@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
 <title>Couple Hours</title>
-<script>try { const t = localStorage.getItem('lh.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<script>try { const t = localStorage.getItem('ch.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
 :root{
   --bg:#fff7f2;--card:#fff;--text:#2b2340;--muted:#857d99;--line:#f1e9e5;
@@ -260,7 +260,7 @@ async function firebaseStore(cfg) {
 }
 
 function localStore() {
-  const K = 'lh.demo', SK = 'lh.demo.session';
+  const K = 'ch.demo', SK = 'ch.demo.session';
   let D; const loadD = () => { try { D = JSON.parse(LS.getItem(K)) || {}; } catch { D = {}; } D.docs ||= {}; D.auth ||= {}; };
   loadD();
   let session = LS.getItem(SK);
@@ -481,7 +481,7 @@ function enablePush() {
   if (!pushCapable() || !standalone()) { alert('Open Couple Hours from its Home Screen icon first, then tap Turn on notifications.'); return; }
   // iPhone only shows the permission question if it's asked straight from the tap.
   Notification.requestPermission().then(async perm => {
-    LS.setItem('lh.pushAsked', '1');
+    LS.setItem('ch.pushAsked', '1');
     if (perm !== 'granted') { render(); alert('Notifications are off. To turn them on: iPhone Settings → Notifications → Couple Hours → Allow Notifications.'); return; }
     try {
       const reg = await navigator.serviceWorker.ready;
@@ -515,12 +515,12 @@ async function testPush() {
 // Opening the app: reset the unread count to 0, clear the number, and clear this app's notifications from the list.
 const clearBadge = () => {   // used once Activity has been looked at
   try { navigator.clearAppBadge?.(); } catch {}
-  try { caches.open('lh-badge').then(c => c.put(new URL('__badge', location.href).href, new Response('0'))).catch(() => {}); } catch {}
+  try { caches.open('ch-badge').then(c => c.put(new URL('__badge', location.href).href, new Response('0'))).catch(() => {}); } catch {}
   navigator.serviceWorker?.ready.then(r => r.getNotifications()).then(ns => ns.forEach(x => x.close())).catch(() => {});
 };
 // Activity is the inbox: anything someone else did since you last looked at Activity is "new".
 // Seen time is kept on this phone. The Home Screen number follows the unread count and clears when you look at Activity.
-const seenKey = () => 'lh.seen.' + (st.user?.uid || '');
+const seenKey = () => 'ch.seen.' + (st.user?.uid || '');
 const seenAt = () => { const v = +LS.getItem(seenKey()); if (v) return v; const now = Date.now(); LS.setItem(seenKey(), now); return now; };
 const isMine = x => !!x.actor && (x.actor === st.user?.uid || x.actor === myName());
 const unreadEvents = () => { const s = seenAt(); return activityEvents().filter(x => x.t > s && !isMine(x)); };
@@ -528,7 +528,7 @@ let badgeNow = null;
 function syncBadge(count) {
   if (count === badgeNow) return; badgeNow = count;
   try { count ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.(); } catch {}
-  try { caches.open('lh-badge').then(c => c.put(new URL('__badge', location.href).href, new Response(String(count)))).catch(() => {}); } catch {}
+  try { caches.open('ch-badge').then(c => c.put(new URL('__badge', location.href).href, new Response(String(count)))).catch(() => {}); } catch {}
 }
 function markSeen() {
   LS.setItem(seenKey(), Date.now());
@@ -543,7 +543,7 @@ function pushCard() {
   return `<div class="card"><div class="name">🔔 Get notified</div><p class="sub" style="margin:4px 0 8px">Find out ${pushWhat()}.</p><button class="btn primary block" data-act="enablePush" style="margin:0">Turn on notifications</button></div>`;
 }
 // One-time nudge on the first screen, only when it can actually work.
-const pushNudge = () => pushReady() && pushCapable() && standalone() && pushOn === false && Notification.permission === 'default' && !LS.getItem('lh.pushAsked')
+const pushNudge = () => pushReady() && pushCapable() && standalone() && pushOn === false && Notification.permission === 'default' && !LS.getItem('ch.pushAsked')
   ? `<div class="card hero"><div class="name">🔔 Turn on notifications?</div><p style="margin:6px 0 10px">Find out ${pushWhat()}.</p>
     <div class="btnrow" style="margin:0"><button class="btn white" data-act="enablePush" style="margin:0">Turn on</button><button class="btn" data-act="pushLater" style="margin:0;background:transparent;color:#fff">Not now</button></div></div>` : '';
 
@@ -638,7 +638,7 @@ function viewAuth() {
 }
 // ---------- Disclaimer and records download ----------
 const DISCLAIMER = 'Couple Hours is a free tool for tracking hours and payment records. It doesn\'t process payments, handle payroll, or provide tax or legal advice. Families and caregivers are responsible for their own tax obligations.';
-const themeNow = () => { try { return localStorage.getItem('lh.theme') || 'auto'; } catch { return 'auto'; } };
+const themeNow = () => { try { return localStorage.getItem('ch.theme') || 'auto'; } catch { return 'auto'; } };
 const themeCard = () => `<div class="card"><div class="name">🌗 Appearance</div><div class="seg" style="margin-top:10px">${[['auto', 'Auto'], ['light', '☀️ Light'], ['dark', '🌙 Dark']]
   .map(([k, l]) => `<button data-act="setTheme" data-id="${k}" ${themeNow() === k ? 'aria-current="true"' : ''}>${l}</button>`).join('')}</div>
   <p class="sub" style="margin:8px 0 0">Auto matches your phone's Light/Dark setting. This only changes this phone.</p></div>`;
@@ -658,7 +658,7 @@ async function toggleRemind(k) {
   catch (e) { alert(friendly(e) + (e?.code === 'permission-denied' ? '\n\n(Your admin may still need to publish the new database rules.)' : '')); }
 }
 function setTheme(t) {
-  LS.setItem('lh.theme', t);
+  LS.setItem('ch.theme', t);
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
   render();
 }
@@ -828,7 +828,7 @@ function viewHours() {   // sitter
 /* ---------- Totals: hours and pay added up for this month, this year or all time ----------
    Admins always see them. Everyone else only when an admin switched "Show totals" on for them in People. */
 const TOT_PERIODS = [['month', 'This month'], ['year', 'This year'], ['all', 'All time']];
-const totPeriod = () => { const p = st.totPeriod || LS.getItem('lh.totPeriod'); return TOT_PERIODS.some(x => x[0] === p) ? p : 'month'; };
+const totPeriod = () => { const p = st.totPeriod || LS.getItem('ch.totPeriod'); return TOT_PERIODS.some(x => x[0] === p) ? p : 'month'; };
 const canSeeTotals = () => isAdmin() || !!myMember()?.showTotals;
 function totalsCard() {
   if (!canSeeTotals()) return '';
@@ -1416,10 +1416,10 @@ function syncRepeat(t) {
 // Parent / admin: ask one or more sitters for a time, or change a request.
 function requestSheet(b, pre = {}) {
   const admin = isAdmin(), fams = admin ? [...st.families].sort(byName) : st.families.filter(f => f.id === st.profile.familyId);
-  let fid = b?.familyId ?? pre.fid ?? (admin ? LS.getItem('lh.bookFam') : null) ?? fams[0]?.id;
+  let fid = b?.familyId ?? pre.fid ?? (admin ? LS.getItem('ch.bookFam') : null) ?? fams[0]?.id;
   if (!fams.some(f => f.id === fid)) fid = fams[0]?.id;
   if (!fid) return alert(admin ? 'Add a family first.' : 'Your admin still needs to set up your family.');
-  let last = {}; try { last = JSON.parse(LS.getItem('lh.lastBook') || '{}'); } catch {}
+  let last = {}; try { last = JSON.parse(LS.getItem('ch.lastBook') || '{}'); } catch {}
   const boxes = fams.flatMap(f => (f.sitterIds || []).map(mid => `<label class="check" data-fam="${f.id}" style="margin-top:6px" ${f.id === fid ? '' : 'hidden'}><input type="checkbox" name="s_${f.id}_${mid}" ${mid === pre.mid && f.id === fid ? 'checked' : ''}> ${esc(sitterName(mid))}</label>`)).join('');
   openSheet(`<h2>${b ? 'Change the request' : pre.other ? 'Ask someone else' : 'Ask a sitter'} 📅</h2>${pre.other ? `<p class="sub" style="margin:0">Same day, time and note as your request to ${esc(sitterName(pre.other).split(' ')[0])}. Just pick who to ask.</p>` : ''}
     ${b ? `<p class="sub" style="margin:0">${b.offerId ? `Everyone asked: ${esc(groupOf(b).filter(x => x.status !== 'cancelled').map(x => sitterName(x.memberId).split(' ')[0]).join(', '))}` : esc(sitterName(b.memberId))} · ${esc(famName(b.familyId))}</p>`
@@ -1442,7 +1442,7 @@ function requestSheet(b, pre = {}) {
       if (fd.date < dIn(Date.now()) && !confirm('That day has already passed. Send anyway?')) return false;
       else if (fd.date === dIn(Date.now()) && Date.now() >= parseDT(fd.date, fd.start) && !confirm('That start time has already passed today. Send anyway?\n\n(Tap Cancel to pick another day.)')) return false;
       const note = (fd.note || '').trim().slice(0, 200), now = Date.now();
-      LS.setItem('lh.lastBook', JSON.stringify({ start: fd.start, end: fd.end }));
+      LS.setItem('ch.lastBook', JSON.stringify({ start: fd.start, end: fd.end }));
       if (b) {
         if (b.date === fd.date && b.start === fd.start && b.end === fd.end && (b.note || '') === note) return;
         if (b.offerId) { await groupWrite(b, { date: fd.date, start: fd.start, end: fd.end, note, status: 'requested', reply: null }, 'changed', { date: fd.date, start: fd.start, end: fd.end }); toast('Change sent to everyone 📅'); return; }
@@ -1453,7 +1453,7 @@ function requestSheet(b, pre = {}) {
       }
       const f = fd.fid || fid, mids = (family(f)?.sitterIds || []).filter(mid => fd[`s_${f}_${mid}`]);
       if (!mids.length) { alert('Tick the sitter (or sitters) you want to ask.'); return false; }
-      if (admin) LS.setItem('lh.bookFam', f);
+      if (admin) LS.setItem('ch.bookFam', f);
       // Repeating: one booking per day for each sitter ticked, linked by a seriesId (one per sitter). Always "book each one".
       const rep = fd.rep && fd.rep !== 'no' ? repeatPlan(fd) : null;
       if (rep) {
@@ -1621,11 +1621,11 @@ function entrySheet(id, mid, fid, pre) {   // pre: times from a booking ({ date,
   const admin = isAdmin();
   mid = e?.memberId ?? mid ?? st.profile.memberId;
   const famIds = admin ? [e?.familyId ?? fid] : st.families.map(f => f.id).sort((a, b) => famName(a).localeCompare(famName(b)));
-  const lastFam = LS.getItem('lh.lastFam');
+  const lastFam = LS.getItem('ch.lastFam');
   fid = e?.familyId ?? fid ?? (famIds.includes(lastFam) ? lastFam : famIds[0]);
   if (!fid) return alert("You're not assigned to a family yet.");
   const now = Date.now(), inWk = now >= curWk && now < addDays(curWk, 7);
-  const last = JSON.parse(LS.getItem('lh.lastTimes') || '{}');
+  const last = JSON.parse(LS.getItem('ch.lastTimes') || '{}');
   const date = e?.date ?? pre?.date ?? dIn(inWk ? now : curWk);
   const fixedFam = !!e || admin || famIds.length === 1;
   sheetForm.dataset.rate = e ? e.rate : '';
@@ -1658,8 +1658,8 @@ function entrySheet(id, mid, fid, pre) {   // pre: times from a booking ({ date,
       if (bk) ops.push({ op:'update', path: `${B()}/bookings/${bk.id}`, data: { entryId: path.split('/').pop(), updatedAt: Date.now(), log: bkStep(bk, 'logged') } });
       await store.commit(ops);
       if (!e) notify('hours', path);
-      LS.setItem('lh.lastTimes', JSON.stringify({ start: fd.start, end: fd.end }));
-      if (!admin) LS.setItem('lh.lastFam', fd.fid);
+      LS.setItem('ch.lastTimes', JSON.stringify({ start: fd.start, end: fd.end }));
+      if (!admin) LS.setItem('ch.lastFam', fd.fid);
       curWk = parseDT(weekKey);
       toast(`${fmtH(entryHours(data))} · ${money(entryAmt(data))} ${e ? 'updated' : 'added'} 🎉`);
     },
@@ -2072,7 +2072,7 @@ const ACT = {
   newBooking(_, el) { requestSheet(null, { mid: el?.dataset.mid, fid: el?.dataset.fid }); },
   openBooking(id) { bookingSheet(id); },
   toggleRemind(k) { toggleRemind(k); },
-  totPeriod(k) { st.totPeriod = k; LS.setItem('lh.totPeriod', k); render(); },
+  totPeriod(k) { st.totPeriod = k; LS.setItem('ch.totPeriod', k); render(); },
   async totalsAll(on) {
     const ms = st.members.filter(m => m.role !== 'admin' && m.active && !!m.showTotals !== (on === 'on'));
     if (!ms.length) return toast(on === 'on' ? 'Everyone already sees totals' : 'Nobody sees totals now');
@@ -2149,7 +2149,7 @@ const ACT = {
     } catch (e) { onErr(e); }
   },
   enablePush() { enablePush(); },
-  pushLater() { LS.setItem('lh.pushAsked', '1'); render(); },
+  pushLater() { LS.setItem('ch.pushAsked', '1'); render(); },
   testPush() { testPush(); },
   showCode() { st.showCode = true; render(); },
   recheck() { st.emailInv = undefined; render(); },

@@ -1,13 +1,13 @@
-// Couple Hours setup: connects the app to its Firebase project (the project ID little-hours-cbeaa is permanent).
+// Couple Hours setup: connects the app to its Firebase project (couple-hours).
 // These values are not secret. Access is controlled by the rules in firestore.rules.
 // Set this back to null to run in DEMO MODE (everything stays on one device).
 window.HOURTRACK_FIREBASE = {
-  apiKey: "AIzaSyAk9k51JcIZy9OMMACDJXgk1_-wRL2qaj0",
-  authDomain: "little-hours-cbeaa.firebaseapp.com",
-  projectId: "little-hours-cbeaa",
-  storageBucket: "little-hours-cbeaa.firebasestorage.app",
-  messagingSenderId: "482938497870",
-  appId: "1:482938497870:web:8beeb96236b027219d4c1f"
+  apiKey: "AIzaSyAqdB_EdEMD82DSl3Sreejk8_eCepgdMOw",
+  authDomain: "couple-hours.firebaseapp.com",
+  projectId: "couple-hours",
+  storageBucket: "couple-hours.firebasestorage.app",
+  messagingSenderId: "927642895241",
+  appId: "1:927642895241:web:81ff2b21fd0e67d1b5d758"
 };
 
 // Notifications (see SETUP.md Part D). Paste the Cloudflare Worker address into url.

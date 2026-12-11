@@ -7,7 +7,7 @@
 //   FIREBASE_SA         the whole Firebase service-account JSON file
 // Cron trigger (Worker → Settings → Triggers): */15 * * * *   (every 15 minutes, for job reminders and the weekly reminder)
 
-const PROJECT = 'little-hours-cbeaa';
+const PROJECT = 'couple-hours';
 const API_KEY = 'AIzaSyAk9k51JcIZy9OMMACDJXgk1_-wRL2qaj0';          // public web key, same as config.js
 const APP_URL = 'https://acouplehours.com/';
 const ALLOWED_ORIGINS = ['https://acouplehours.com', 'https://www.acouplehours.com', 'https://badkins231.github.io', 'http://localhost:8765'];

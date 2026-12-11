@@ -1,13 +1,13 @@
 // Offline support: try the network first (so updates show up), fall back to the cached copy.
 // Unread count for the number on the Home Screen icon. The app sets it back to 0 when it's opened.
-const BADGE_CACHE = 'lh-badge', badgeKey = () => new URL('__badge', self.registration.scope).href;
+const BADGE_CACHE = 'ch-badge', badgeKey = () => new URL('__badge', self.registration.scope).href;
 async function bumpBadge() {
   const c = await caches.open(BADGE_CACHE), r = await c.match(badgeKey());
   const n = (r ? (+(await r.text()) || 0) : 0) + 1;
   await c.put(badgeKey(), new Response(String(n)));
   if (self.navigator.setAppBadge) await self.navigator.setAppBadge(n);
 }
-const CACHE = 'couplehours-v53';
+const CACHE = 'couplehours-v54';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './config.js'];
 
 self.addEventListener('install', e => {
