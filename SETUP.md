@@ -1,6 +1,6 @@
-# Little Hours: set up for real phones (about 15 minutes)
+# Couple Hours: set up for real phones (about 15 minutes)
 
-Little Hours is free to run. To have it working on several phones you need two free things:
+Couple Hours is free to run. To have it working on several phones you need two free things:
 1. **Firebase** (Google): stores the shared hours and handles logins.
 2. **A web link** (GitHub Pages or Netlify): where everyone opens the app.
 
@@ -48,7 +48,7 @@ Then in Firebase: **Authentication → Settings → Authorized domains → Add d
 Example cast: **you = Admin**, one **Parent**, two **Sitters**. Each phone needs its own email address.
 
 **Phone 1: you (Admin)**
-1. Open the link in **Safari** → Share button → **Add to Home Screen** → open **Little Hours** from the home screen.
+1. Open the link in **Safari** → Share button → **Add to Home Screen** → open **Couple Hours** from the home screen.
 2. **Create account** (your email + a password).
 3. Open the app link with **?new** on the end (e.g. `https://badkins231.github.io/little-hours/?new`). Only that link shows **✨ Set it up (admin)**. Enter a group name (e.g. "Sunny Sitters") and your name, then tap **Create group**. Everyone else just sees Join.
 4. Follow the **Getting started** checklist:
@@ -106,4 +106,4 @@ Notifications are sent by a small free Cloudflare Worker. The secret keys live i
 7. **Weekly reminder:** go to the worker's **Settings** → **Trigger events** → **Add** → **Cron Triggers**, enter `0 * * * *`, and tap **Add**. The reminder goes to sitters at 6pm on the last day of the pay week.
 8. **Connect the app:** copy the worker's address (`https://little-hours-push.<you>.workers.dev`) and put it in `config.js` as `url` under `LITTLEHOURS_PUSH`.
 
-**On each phone:** open Little Hours from the Home Screen icon → **Account** (or **Settings** for admins) → **Turn on notifications** → **Allow**. Tap **Test** to check that it works.
+**On each phone:** open Couple Hours from the Home Screen icon → **Account** (or **Settings** for admins) → **Turn on notifications** → **Allow**. Tap **Test** to check that it works.

@@ -7,7 +7,7 @@ async function bumpBadge() {
   await c.put(badgeKey(), new Response(String(n)));
   if (self.navigator.setAppBadge) await self.navigator.setAppBadge(n);
 }
-const CACHE = 'littlehours-v50';
+const CACHE = 'littlehours-v51';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './config.js'];
 
 self.addEventListener('install', e => {
@@ -33,11 +33,11 @@ self.addEventListener('fetch', e => {
   );
 });
 
-// Notifications sent by the Little Hours worker.
+// Notifications sent by the Couple Hours worker.
 self.addEventListener('push', e => {
   let m = {};
   try { m = e.data ? e.data.json() : {}; } catch { m = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(m.title || "Little Hours", {
+  e.waitUntil(self.registration.showNotification(m.title || "Couple Hours", {
     body: m.body || "", icon: "./icon-192.png", badge: "./icon-192.png", data: { url: m.url || "./" }
   }).then(bumpBadge)
     .catch(() => {}));

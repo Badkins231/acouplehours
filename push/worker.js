@@ -1,4 +1,4 @@
-// Little Hours notification sender: a Cloudflare Worker.
+// Couple Hours notification sender: a Cloudflare Worker.
 // Paste this whole file into the Worker editor in the Cloudflare dashboard.
 //
 // Secrets (Worker → Settings → Variables and Secrets):
@@ -141,7 +141,7 @@ async function handleNotify(env, body) {
   const uid = await whoIs(body.idToken);
   if (!uid) return [401, { error: 'not signed in' }];
   const me = await fsGet(env, `users/${uid}`);
-  if (body.kind === 'test') return [200, { sent: await pushToUid(env, uid, { title: 'Little Hours 🔔', body: "Notifications are on! You're all set.", url: APP_URL }) }];
+  if (body.kind === 'test') return [200, { sent: await pushToUid(env, uid, { title: 'Couple Hours 🔔', body: "Notifications are on! You're all set.", url: APP_URL }) }];
   if (!me?.bizId) return [403, { error: 'no group' }];
   if (body.kind === 'setEmail') return setEmail(env, uid, me, body);
   const B = `businesses/${me.bizId}`;
@@ -261,7 +261,7 @@ async function setEmail(env, uid, me, body) {
     headers: { Authorization: 'Bearer ' + await googleToken(env), 'Content-Type': 'application/json' }, body: JSON.stringify({ localId: m.uid, email }) });
   if (!r.ok) {
     const t = await r.text();
-    if (t.includes('EMAIL_EXISTS')) return [409, { error: 'That email already has a Little Hours account.' }];
+    if (t.includes('EMAIL_EXISTS')) return [409, { error: 'That email already has a Couple Hours account.' }];
     if (t.includes('INVALID_EMAIL')) return [400, { error: "That email address doesn't look right." }];
     console.log('accounts:update', r.status, t);
     return [500, { error: "Couldn't change the email (" + r.status + "). The worker's Firebase key may not be allowed to manage sign-ins." }];
@@ -426,7 +426,7 @@ export default {
   async fetch(req, env) {
     const origin = req.headers.get('Origin') || '';
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors(origin) });
-    if (req.method === 'GET') return new Response('Little Hours notifications are running ✓', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    if (req.method === 'GET') return new Response('Couple Hours notifications are running ✓', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     if (req.method !== 'POST') return json({ error: 'method' }, 405, origin);
     try {
       const body = await req.json();

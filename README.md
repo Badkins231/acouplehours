@@ -1,4 +1,4 @@
-# Little Hours 🧸
+# Couple Hours 🧸
 
 A free iPhone app (installed from Safari) for babysitting and nanny hours and pay.
 

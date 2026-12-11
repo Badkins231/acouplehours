@@ -6,12 +6,12 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Little Hours">
+<meta name="apple-mobile-web-app-title" content="Couple Hours">
 <meta name="theme-color" content="#7a5cff">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<title>Little Hours</title>
+<title>Couple Hours</title>
 <script>try { const t = localStorage.getItem('lh.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
 :root{
@@ -151,7 +151,7 @@ dialog::backdrop{background:rgba(30,20,60,.45)}
 </style>
 </head>
 <body>
-<header class="top"><h1 id="title">Little Hours</h1><div id="biz"></div></header>
+<header class="top"><h1 id="title">Couple Hours</h1><div id="biz"></div></header>
 <main id="view"><p class="center muted" style="margin-top:40px">Loading…</p></main>
 <nav class="tabs" id="tabs"></nav>
 <dialog id="sheet"><form method="dialog" id="sheetForm" class="form"></form></dialog>
@@ -169,7 +169,7 @@ setTimeout(function () {
 <script src="config.js"></script>
 <script type="module">
 /* =====================================================================
-   Little Hours: babysitting / nanny hours & pay.
+   Couple Hours: babysitting / nanny hours & pay.
    Roles: admin (sets up, assigns sitters to families), payer = parent
    (sees & pays their family's hours), sitter (logs hours, confirms pay).
    Data goes through `store`: Firebase when config.js has keys,
@@ -478,11 +478,11 @@ async function checkPush() {
   render();
 }
 function enablePush() {
-  if (!pushCapable() || !standalone()) { alert('Open Little Hours from its Home Screen icon first, then tap Turn on notifications.'); return; }
+  if (!pushCapable() || !standalone()) { alert('Open Couple Hours from its Home Screen icon first, then tap Turn on notifications.'); return; }
   // iPhone only shows the permission question if it's asked straight from the tap.
   Notification.requestPermission().then(async perm => {
     LS.setItem('lh.pushAsked', '1');
-    if (perm !== 'granted') { render(); alert('Notifications are off. To turn them on: iPhone Settings → Notifications → Little Hours → Allow Notifications.'); return; }
+    if (perm !== 'granted') { render(); alert('Notifications are off. To turn them on: iPhone Settings → Notifications → Couple Hours → Allow Notifications.'); return; }
     try {
       const reg = await navigator.serviceWorker.ready;
       const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(PUSH.vapidKey) });
@@ -499,7 +499,7 @@ function notify(kind, path, paths) {
 }
 // Ask the worker to do something only it can (like changing someone's sign-in email).
 function workerCall(kind, extra) {
-  if (!PUSH.url || store.demo) return Promise.resolve({ error: "This needs the Little Hours worker, which isn't connected here." });
+  if (!PUSH.url || store.demo) return Promise.resolve({ error: "This needs the Couple Hours worker, which isn't connected here." });
   return store.idToken().then(t => fetch(PUSH.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: t, kind, ...extra }) })
     .then(r => r.json().catch(() => ({ error: 'Worker error ' + r.status }))))
     .catch(e => ({ error: (e.message || 'network error') + '. Check your internet connection.' }));
@@ -537,9 +537,9 @@ function markSeen() {
 const pushWhat = () => isWatcher() ? 'when your sitter adds hours or gets paid' : isAdmin() ? 'when sitters confirm or send back a payment' : isSitter() ? "when a family asks you to sit or you're paid, plus a reminder at the end of the week to add your hours" : 'when sitters answer your requests, add hours or reply to a payment';
 function pushCard() {
   if (!pushReady()) return '';
-  if (!pushCapable() || !standalone()) return `<div class="card"><div class="name">🔔 Notifications</div><p class="sub" style="margin:4px 0 0">To get notifications, add Little Hours to your Home Screen (Safari: Share → Add to Home Screen) and open it from the icon.</p></div>`;
+  if (!pushCapable() || !standalone()) return `<div class="card"><div class="name">🔔 Notifications</div><p class="sub" style="margin:4px 0 0">To get notifications, add Couple Hours to your Home Screen (Safari: Share → Add to Home Screen) and open it from the icon.</p></div>`;
   if (pushOn) return `<div class="card flex"><div class="grow"><div class="name">🔔 Notifications are on</div><div class="sub">You'll be notified ${pushWhat()}.</div></div><div class="btnrow" style="margin:0;flex-direction:column"><button class="btn soft small" data-act="testPush" style="margin:0">Test</button><button class="btn small" data-act="enablePush" style="margin:4px 0 0">Reconnect</button></div></div>`;
-  if (Notification.permission === 'denied') return `<div class="card"><div class="name">🔕 Notifications are off</div><p class="sub" style="margin:4px 0 0">Turn them on in iPhone Settings → Notifications → Little Hours.</p></div>`;
+  if (Notification.permission === 'denied') return `<div class="card"><div class="name">🔕 Notifications are off</div><p class="sub" style="margin:4px 0 0">Turn them on in iPhone Settings → Notifications → Couple Hours.</p></div>`;
   return `<div class="card"><div class="name">🔔 Get notified</div><p class="sub" style="margin:4px 0 8px">Find out ${pushWhat()}.</p><button class="btn primary block" data-act="enablePush" style="margin:0">Turn on notifications</button></div>`;
 }
 // One-time nudge on the first screen, only when it can actually work.
@@ -625,7 +625,7 @@ let authMode = 'signup';
 function viewAuth() {
   const up = authMode === 'signup';
   return `<div class="auth"><div class="brand hero"><img src="icon-192.png" width="76" height="76" alt="" style="border-radius:20px;box-shadow:0 6px 18px rgba(0,0,0,.18)">
-    <h2>Little Hours</h2><div class="sub">Sitter & nanny hours and pay, made easy 💜</div></div>${demoNote()}
+    <h2>Couple Hours</h2><div class="sub">Sitter & nanny hours and pay, made easy 💜</div></div>${demoNote()}
     <div class="seg"><button data-act="authMode" data-mode="signup" ${up ? 'aria-current="true"' : ''}>Create account</button><button data-act="authMode" data-mode="signin" ${up ? '' : 'aria-current="true"'}>Sign in</button></div>
     <form class="form card" data-form="auth" novalidate>
       <label>Email<input type="email" name="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="email"></label>
@@ -637,7 +637,7 @@ function viewAuth() {
     </form></div>${up ? `<p class="hint center" style="margin:12px 8px">${DISCLAIMER}</p>` : ''}`;
 }
 // ---------- Disclaimer and records download ----------
-const DISCLAIMER = 'Little Hours is a free tool for tracking hours and payment records. It doesn\'t process payments, handle payroll, or provide tax or legal advice. Families and caregivers are responsible for their own tax obligations.';
+const DISCLAIMER = 'Couple Hours is a free tool for tracking hours and payment records. It doesn\'t process payments, handle payroll, or provide tax or legal advice. Families and caregivers are responsible for their own tax obligations.';
 const themeNow = () => { try { return localStorage.getItem('lh.theme') || 'auto'; } catch { return 'auto'; } };
 const themeCard = () => `<div class="card"><div class="name">🌗 Appearance</div><div class="seg" style="margin-top:10px">${[['auto', 'Auto'], ['light', '☀️ Light'], ['dark', '🌙 Dark']]
   .map(([k, l]) => `<button data-act="setTheme" data-id="${k}" ${themeNow() === k ? 'aria-current="true"' : ''}>${l}</button>`).join('')}</div>
@@ -685,7 +685,7 @@ async function downloadRecords() {
   const text = '﻿' + [cols, ...rows].map(r => r.map(csv).join(',')).join('\r\n');
   const name = `little-hours-records-${new Date().toLocaleDateString('en-CA')}.csv`;
   const file = new File([text], name, { type: 'text/csv' });
-  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Little Hours records' }); return; } }
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Couple Hours records' }); return; } }
   catch (e) { if (e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
@@ -1554,7 +1554,7 @@ async function checkLink() {
   linkCheck = null;
 }
 function render() {
-  let html, title = 'Little Hours', tabs = [], nA = 0;
+  let html, title = 'Couple Hours', tabs = [], nA = 0;
   const p = st.profile;
   const ready = p && st.biz && st.got.members && st.got.families;
   // Opened from a notification about one booking: show it once it has loaded.
@@ -1701,7 +1701,7 @@ function payButtons(rid, amount, note) {
 function paySheetGroup(pairs, rid) {
   const items = pairs.map(p => pairSummary(p.mid, p.fid, p.key)), total = round2(sum(items, s => s.amount));
   const many = items.length > 1, rname = personName(rid), wks = [...new Set(items.map(s => s.key))].map(k => fmtDate(parseDT(k), { month:'short', day:'numeric' })).join(', ');
-  const note = `Little Hours · ${famName(items[0].fid)} · ${many ? items.map(s => sitterName(s.mid)).join(', ') + ' · ' : ''}week of ${wks}`;
+  const note = `Couple Hours · ${famName(items[0].fid)} · ${many ? items.map(s => sitterName(s.mid)).join(', ') + ' · ' : ''}week of ${wks}`;
   openSheet(`<h2>Pay ${esc(rname)} 💸</h2>
     <div class="list">${items.map(s => `<div class="row"><div class="grow"><div class="name">${esc(sitterName(s.mid))}</div><div class="sub">${esc(famName(s.fid))} · week of ${fmtDate(parseDT(s.key), { month:'short', day:'numeric' })} · ${fmtH(s.hours)}</div></div><div class="right name">${money(s.amount)}</div></div>`).join('')}
       ${many ? `<div class="row"><div class="grow name">Total · one payment</div><div class="right name">${money(total)}</div></div>` : ''}</div>
@@ -1985,13 +1985,13 @@ function inviteSheet(m) {
 }
 function inviteText(m) {
   const as = (m.role === 'sitter' ? (m.kind || 'Babysitter') : ROLE[m.role]).toLowerCase();
-  return `Hi ${m.name.split(' ')[0]}! You're invited to ${st.biz.name} on Little Hours as a ${as}.\n\n`
-    + `1. Open ${location.origin + location.pathname} in Safari, tap Share, then "Add to Home Screen"\n2. Open Little Hours and tap Create account`
+  return `Hi ${m.name.split(' ')[0]}! You're invited to ${st.biz.name} on Couple Hours as a ${as}.\n\n`
+    + `1. Open ${location.origin + location.pathname} in Safari, tap Share, then "Add to Home Screen"\n2. Open Couple Hours and tap Create account`
     + (m.email ? ` using ${m.email}. You'll be connected automatically.\n\n(If asked, your invite code is ${m.invite})` : `\n3. Tap "I have an invite code" and enter: ${m.invite}`);
 }
 function emailInvite(mid) {
   const m = (lastInvite?.id === mid ? lastInvite : null) || member(mid); if (!m?.email) return;
-  location.href = `mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent(`You're invited to ${st.biz.name} on Little Hours`)}&body=${encodeURIComponent(inviteText(m))}`;
+  location.href = `mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent(`You're invited to ${st.biz.name} on Couple Hours`)}&body=${encodeURIComponent(inviteText(m))}`;
 }
 async function shareInvite(mid) {
   const m = (lastInvite?.id === mid ? lastInvite : null) || member(mid); if (!m) return;
