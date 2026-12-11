@@ -527,7 +527,8 @@ const unreadEvents = () => { const s = seenAt(); return activityEvents().filter(
 let badgeNow = null;
 function syncBadge(count) {
   if (count === badgeNow) return; badgeNow = count;
-  try { count ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.(); } catch {}
+  if (!count) return clearBadge();   // nothing unread: also clears leftover notifications (e.g. tests) from the list
+  try { navigator.setAppBadge?.(count); } catch {}
   try { caches.open('ch-badge').then(c => c.put(new URL('__badge', location.href).href, new Response(String(count)))).catch(() => {}); } catch {}
 }
 function markSeen() {
@@ -1583,7 +1584,7 @@ function render() {
     if (isParent() && st.tab === 'overview' && st.families[0]) title = st.families[0].name;
   if (p && st.biz && tabs.length) {
     if (st.tab === 'activity') { if (st.actNewSince == null) { st.actNewSince = seenAt(); markSeen(); } else if (unreadEvents().length) markSeen(); }
-    else { st.actNewSince = null; nA = unreadEvents().length; if (nA) syncBadge(nA); }
+    else { st.actNewSince = null; nA = unreadEvents().length; syncBadge(nA); }
   }
     html = (st.tab === tabs[0][0] ? pushNudge() : '') + VIEWS[st.tab]();
   }
@@ -2214,7 +2215,8 @@ sheetForm.addEventListener('input', e => {
   if (k === 'member' && t.name === 'role') { sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value); sheetForm.querySelectorAll('[data-notfor]').forEach(d => d.hidden = d.dataset.notfor === t.value); }
   if (k === 'member' && t.name === 'fid') sheetForm.querySelector('[data-newfam]').hidden = t.value !== 'new';
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !sheet.open) render(); });
+// Coming back to the app: notifications may have bumped the icon number while it was in the background, so re-check it.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; badgeNow = null; if (!sheet.open) render(); });
 // Pull down at the top of any tab to reload: picks up the newest version of the app (data is already live).
 (() => {
   const ind = document.createElement('div'); ind.id = 'ptr'; document.body.appendChild(ind);
